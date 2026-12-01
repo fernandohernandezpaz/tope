@@ -32,6 +32,94 @@ func openSMC() -> AppleSMC {
     }
 }
 
+/// Runs a program, discarding its output, and returns its exit status.
+@discardableResult
+func run(_ path: String, _ arguments: [String]) -> Int32 {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.arguments = arguments
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    do {
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus
+    } catch {
+        return -1
+    }
+}
+
+/// Whether launchd has the daemon loaded (`launchctl print` exits with 0).
+func daemonLoaded() -> Bool {
+    run("/bin/launchctl", ["print", "system/\(Paths.label)"]) == 0
+}
+
+/// Restarts the daemon so it reloads the configuration.
+func restartDaemon() {
+    run("/bin/launchctl", ["kickstart", "-k", "system/\(Paths.label)"])
+}
+
+// MARK: - Status, set and help
+
+/// Prints percentage, power source, charger, `CHIE`, method and limits. Does not require root.
+func printStatus() {
+    if let reading = try? IOPSBattery().read() {
+        print("Batería: \(reading.percentage)%")
+        print("Fuente: \(reading.onBattery ? "batería" : "corriente (AC)")")
+        print("Cargador: \(reading.chargerConnected ? "conectado" : "no detectado")")
+    } else {
+        print("Batería: no se pudo leer")
+    }
+    // Reading the SMC does not require root; a failure is shown, not fatal.
+    do {
+        let state = try CHIEControl(smc: AppleSMC()).read()
+        print("CHIE: \(state == .connected ? "00 (conectado)" : "08 (cortado)")")
+    } catch {
+        print("CHIE: no se pudo leer (\(error))")
+    }
+    let (config, problem) = Config.load(from: Paths.config)
+    let method = chooseMethod(config: config, nativeSupported: PowerUILimit().isSupported)
+    print("Método: \(method == .native ? "nativo" : "chie")")
+    print("Tope: \(config.ceiling)%, piso: \(config.floor)%"
+          + (problem == nil ? "" : " (valores por defecto: no hay un config.json válido)"))
+    print("Daemon: \(daemonLoaded() ? "cargado" : "no cargado")")
+}
+
+/// Saves the limits and restarts the daemon if it is loaded.
+func saveLimits(ceiling: Int, floor: Int?) {
+    do {
+        let config = try Config.make(ceiling: ceiling, floor: floor)
+        try config.save(to: Paths.config)
+        print("Guardado: tope \(config.ceiling)%, piso \(config.floor)%")
+        if daemonLoaded() {
+            restartDaemon()
+            print("Daemon reiniciado con la configuración nueva")
+        }
+    } catch {
+        printError("tope: no se pudo guardar la configuración: \(error)")
+        exit(1)
+    }
+}
+
+/// Prints the list of subcommands.
+func printHelp() {
+    print("""
+    tope: mantiene la batería entre un piso y un tope.
+
+    Comandos:
+      tope status                   muestra batería, CHIE, método y límites
+      sudo tope set <tope> [piso]   guarda los límites (tope 50–100, piso 20–tope−1;
+                                    por defecto, piso = tope − 5)
+      sudo tope install             instala el binario y el daemon
+      sudo tope uninstall           quita el daemon y deja el adaptador conectado
+      sudo tope rescate             emergencia: deja el adaptador conectado (CHIE = 00)
+      sudo tope diagnostico [s]     corta y reconecta el adaptador para probarlo;
+                                    mantiene el corte s segundos (0–120)
+      tope daemon                   bucle de control (lo lanza launchd)
+      tope ayuda                    muestra esta ayuda
+    """)
+}
+
 // MARK: - Daemon
 
 /// Controller of the running daemon. Only touched from the main queue.
@@ -152,6 +240,15 @@ if command.requiresRoot && geteuid() != 0 {
 switch command {
 case .daemon:
     runDaemon()
+
+case .status:
+    printStatus()
+
+case .set(let ceiling, let floor):
+    saveLimits(ceiling: ceiling, floor: floor)
+
+case .help:
+    printHelp()
 
 case .diagnostic(let seconds):
     // While it runs, neither Ctrl-C nor closing the terminal can interrupt it:
