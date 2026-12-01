@@ -25,12 +25,15 @@ Si el cambio no se puede cubrir con pruebas unitarias (llamadas reales a IOKit o
 
 ## 3. Documentación del código
 
-**Idioma:** español, como los identificadores y los mensajes.
+**Idioma:**
+
+- **Inglés** para el código: identificadores, nombres de archivos, comentarios (`///` y `//`) y nombres de pruebas.
+- **Español** para lo que ve quien usa `tope` (subcomandos, mensajes y log), los commits y los PRs.
 
 **Cabecera de cada archivo:** de una a tres líneas que digan de qué se encarga.
 
 ```swift
-// Corta y reconecta el adaptador de corriente con la clave SMC `CHIE`.
+// Cuts and reconnects the power adapter through the `CHIE` SMC key.
 ```
 
 **Todo lo `public` lleva comentario de documentación (`///`):**
@@ -41,27 +44,27 @@ Si el cambio no se puede cubrir con pruebas unitarias (llamadas reales a IOKit o
 - `- Important:` para las garantías de seguridad, por ejemplo que el adaptador debe quedar conectado.
 
 ```swift
-/// Fija el estado del adaptador y comprueba que el SMC lo aplicó.
+/// Sets the adapter state and checks that the SMC applied it.
 ///
-/// Relee `CHIE` después de escribir, porque el SMC puede aceptar
-/// una escritura sin aplicarla.
+/// Reads `CHIE` back after writing, because the SMC can accept
+/// a write without applying it.
 ///
-/// - Parameter estado: `.cortado` escribe `0x08`; `.conectado`, `0x00`.
-/// - Throws: `ControlCHIEError.noAplicado` si el valor releído no coincide.
-/// - Important: Ante un error, quien llama debe intentar `fijar(.conectado)`.
-public func fijar(_ estado: EstadoAdaptador) throws
+/// - Parameter state: `.cutOff` writes `0x08`; `.connected`, `0x00`.
+/// - Throws: `CHIEControlError.notApplied` if the value read back does not match.
+/// - Important: On error, the caller must try `set(.connected)`.
+public func set(_ state: AdapterState) throws
 ```
 
 **Los comentarios dentro del código explican el porqué, no el qué.** Son obligatorios en:
 
 - números y estructuras de hardware: selectores de IOKit, el resultado `0x84`, el tamaño y los desplazamientos de `SMCKeyData_t`;
-- hechos verificados en la Mac, con la fecha y la versión de macOS: `// Verificado el 2026-11-30 en macOS 26.7.3 (M4 Pro).`;
+- hechos verificados en la Mac, con la fecha y la versión de macOS: `// Verified on 2026-11-30 on macOS 26.7.3 (M4 Pro).`;
 - el uso de APIs privadas (PowerUI) y los ajustes de concurrencia (`MainActor.assumeIsolated`, `CFRunLoopRun()`);
 - todo orden que no se puede cambiar sin romper una garantía, como escribir `CHIE = 00` antes que nada al arrancar.
 
 **No** se comenta lo obvio ni se deja código comentado. Lo que sobra se borra: queda en el historial de git.
 
-**Pruebas:** el nombre describe el comportamiento (`errorSMCDejaConectado`). Si la prueba cubre un riesgo del «Foco de revisión» del plan, un `///` lo indica.
+**Pruebas:** el nombre describe el comportamiento (`smcErrorLeavesConnected`). Si la prueba cubre un riesgo del «Foco de revisión» del plan, un `///` lo indica.
 
 **README:** todo cambio visible para quien usa `tope` (comandos, mensajes o comportamiento) actualiza el `README.md` en el mismo PR.
 
@@ -107,7 +110,7 @@ public func fijar(_ estado: EstadoAdaptador) throws
 
 | Mensaje | Valoración |
 |---|---|
-| `feat(chie): agrega ControlCHIE con relectura tras escribir` | Bien |
+| `feat(chie): agrega CHIEControl con relectura tras escribir` | Bien |
 | `fix(controlador): reconecta si falla la lectura de la batería` | Bien |
 | `cambios` | Mal: no dice qué cambia |
 | `feat: agrega config, bitácora y controlador` | Mal: son tres commits |
