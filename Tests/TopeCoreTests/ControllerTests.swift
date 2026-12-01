@@ -38,3 +38,31 @@ func rig(chie: UInt8 = 0x00, percentage: Int = 78, config: Config = .default,
     #expect(r.smc.writes.map(\.bytes) == [[0x00]])
     #expect(r.smc.keys["CHIE"] == [0x00])
 }
+
+@Test func tickCutsAtCeilingAndReconnectsAtFloor() {
+    let r = rig(chie: 0x00, percentage: 80)
+    r.controller.tick()
+    #expect(r.smc.writes.map(\.bytes) == [[0x08]])
+    r.battery.percentage = 77
+    r.controller.tick()
+    #expect(r.smc.writes.count == 1)
+    r.battery.percentage = 75
+    r.controller.tick()
+    #expect(r.smc.writes.map(\.bytes) == [[0x08], [0x00]])
+}
+
+/// Review focus 2: unplugged while cut off and plugged back in below the floor → reconnect.
+@Test func reconnectsBelowFloorAfterUnplug() {
+    let r = rig(chie: 0x08, percentage: 70)
+    r.controller.tick()
+    #expect(r.smc.writes.map(\.bytes) == [[0x00]])
+}
+
+/// Review focus 3: a failure in the middle of the tick must not leave an orphaned `08`.
+@Test func smcErrorLeavesConnected() {
+    let r = rig(chie: 0x08, percentage: 85)
+    r.battery.failFromRead = 1
+    r.controller.tick()
+    #expect(r.smc.writes.last?.bytes == [0x00])
+    #expect(!r.logger.errors.isEmpty)
+}

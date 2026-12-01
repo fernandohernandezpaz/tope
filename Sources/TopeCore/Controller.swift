@@ -62,6 +62,31 @@ public final class Controller {
         connect(reason: "arranque")
     }
 
+    /// Runs one control cycle: every 60 s, before sleeping and on waking.
+    ///
+    /// With the `CHIE` method it reads the battery and `CHIE`, applies `decide`
+    /// and writes only if the state changes.
+    /// - Important: If anything fails, it logs the error and tries to leave the
+    ///   adapter connected, so a failure never leaves an orphaned `08`.
+    public func tick() {
+        do {
+            try runCycle()
+        } catch {
+            logger.error("ciclo: \(error)")
+            connect(reason: "ciclo tras error")
+        }
+    }
+
+    /// Applies the hysteresis with the current percentage and `CHIE` state.
+    private func runCycle() throws {
+        let reading = try battery.read()
+        let current = try chie.read()
+        let wanted = decide(percentage: reading.percentage, config: config, current: current)
+        guard wanted != current else { return }
+        try chie.set(wanted)
+        logger.info("\(wanted == .cutOff ? "cortado" : "conectado") a \(reading.percentage)%")
+    }
+
     /// Stops the daemon leaving the adapter connected.
     ///
     /// - Important: Called on SIGTERM, SIGINT and SIGHUP, and on exit after an error.
