@@ -31,3 +31,14 @@ let t0 = Date(timeIntervalSince1970: 1_796_000_000)
     #expect(CalibrationState(phase: .charge, since: t0).adapter == .connected)
     #expect(CalibrationState(phase: .hold, since: t0).adapter == .connected)
 }
+
+@Test func saveAndLoadCalibration() throws {
+    let url = try temporaryDirectory().appendingPathComponent("sub/calibracion.json")
+    let state = CalibrationState(phase: .hold, since: t0)
+    try state.save(to: url)
+    #expect(CalibrationState.load(from: url) == state)
+    CalibrationState.delete(at: url)
+    #expect(CalibrationState.load(from: url) == nil)
+    try "{basura".write(to: url, atomically: true, encoding: .utf8)
+    #expect(CalibrationState.load(from: url) == nil)
+}

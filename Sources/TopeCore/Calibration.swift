@@ -56,4 +56,30 @@ public struct CalibrationState: Codable, Equatable, Sendable {
     public var adapter: AdapterState {
         phase == .discharge ? .cutOff : .connected
     }
+
+    /// Loads the saved calibration, so it survives a daemon or Mac restart.
+    ///
+    /// - Parameter url: path of `calibracion.json`.
+    /// - Returns: the state, or `nil` if the file is missing or invalid.
+    public static func load(from url: URL) -> CalibrationState? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(CalibrationState.self, from: data)
+    }
+
+    /// Saves the calibration atomically, creating the directory if it is missing.
+    ///
+    /// - Parameter url: path of `calibracion.json`.
+    /// - Throws: the error from creating the directory or writing the file.
+    public func save(to url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+
+    /// Deletes the saved calibration, if any.
+    ///
+    /// - Parameter url: path of `calibracion.json`.
+    public static func delete(at url: URL) {
+        try? FileManager.default.removeItem(at: url)
+    }
 }
