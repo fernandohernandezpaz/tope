@@ -59,3 +59,46 @@ final class FakeBattery: BatterySource {
         return BatteryReading(percentage: percentage, chargerConnected: true, onBattery: runningOnBattery)
     }
 }
+
+/// Fake native limit: records the requested limit and can fail on request.
+final class FakeNativeLimit: NativeLimitAccess {
+    var isSupported: Bool
+    /// Last limit set, or `nil` if `set` was never called successfully.
+    private(set) var limit: Int?
+    /// Whether `remove` was called.
+    private(set) var removed = false
+    /// If not `nil`, `set` throws this error.
+    var setError: Error?
+
+    init(isSupported: Bool = false) {
+        self.isSupported = isSupported
+    }
+
+    func set(_ limit: Int) throws {
+        if let setError { throw setError }
+        self.limit = limit
+    }
+
+    func remove() throws {
+        removed = true
+    }
+}
+
+/// Fake logger that keeps every message in memory.
+final class FakeLogger: Logger {
+    private(set) var infos: [String] = []
+    private(set) var errors: [String] = []
+    /// All messages, in order.
+    var all: [String] { lines }
+    private var lines: [String] = []
+
+    func info(_ message: String) {
+        infos.append(message)
+        lines.append(message)
+    }
+
+    func error(_ message: String) {
+        errors.append(message)
+        lines.append(message)
+    }
+}
