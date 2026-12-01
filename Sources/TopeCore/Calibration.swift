@@ -1,6 +1,7 @@
 // Calibration mode: discharge to 15%, charge to 100%, hold one hour, back to the cycle.
 
 import Foundation
+import IOKit.pwr_mgt
 
 /// Phase of a calibration. The raw value is the word shown to the user, in Spanish.
 public enum CalibrationPhase: String, Codable, Sendable {
@@ -81,5 +82,42 @@ public struct CalibrationState: Codable, Equatable, Sendable {
     /// - Parameter url: path of `calibracion.json`.
     public static func delete(at url: URL) {
         try? FileManager.default.removeItem(at: url)
+    }
+}
+
+/// Keeps the Mac from sleeping on inactivity while a calibration runs.
+///
+/// Closing the lid still sleeps it; the calibration then pauses until it wakes.
+/// If the process ends, macOS releases the assertion by itself.
+public final class SleepAssertion {
+    /// Name shown by `pmset -g assertions`; without accents so it is easy to grep.
+    static let name = "tope: calibracion"
+
+    private var id: IOPMAssertionID?
+
+    /// Creates the assertion holder, initially inactive.
+    public init() {}
+
+    /// Creates or releases the assertion. It is idempotent.
+    ///
+    /// - Parameter active: `true` keeps the Mac awake; `false` releases the assertion.
+    public func set(_ active: Bool) {
+        if active, id == nil {
+            var newID = IOPMAssertionID(0)
+            // Verified on 2026-11-30 on macOS 26.7.3 (M4 Pro): these constants
+            // import into Swift 6, and the assertion can be created without root.
+            let result = IOPMAssertionCreateWithName(
+                kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
+                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                Self.name as CFString, &newID)
+            if result == kIOReturnSuccess { id = newID }
+        } else if !active, let current = id {
+            IOPMAssertionRelease(current)
+            id = nil
+        }
+    }
+
+    deinit {
+        set(false)
     }
 }
