@@ -40,3 +40,25 @@ let minimumNativeCeiling = 80
 public func chooseMethod(config: Config, nativeSupported: Bool) -> Method {
     nativeSupported && config.ceiling >= minimumNativeCeiling ? .native : .chie
 }
+
+/// Points below the ceiling from which the adapter is cut off before sleeping.
+///
+/// The approved tolerance is that, while asleep, the charge never exceeds the
+/// ceiling by more than 10 points.
+// From the power log of 2026-11-23 to 2026-11-30 (macOS 26.7.3, M4 Pro): no
+// sleep on AC lasted more than 17.5 min, and charging rises about 0.8–1 point
+// per minute with the 100 W charger, so up to ~18 points per sleep:
+// 10 − 18 = −8. Task 8 of the plan re-measures it on the hardware.
+public let sleepMargin = 8
+
+/// Says whether to cut off the adapter right before the Mac sleeps.
+///
+/// - Parameters:
+///   - percentage: current charge.
+///   - config: ceiling and floor.
+///   - current: state read from `CHIE`.
+/// - Returns: `true` if it is charging and the charge is already within
+///   `sleepMargin` points of the ceiling.
+public func shouldCutBeforeSleep(percentage: Int, config: Config, current: AdapterState) -> Bool {
+    current == .connected && percentage >= config.ceiling - sleepMargin
+}

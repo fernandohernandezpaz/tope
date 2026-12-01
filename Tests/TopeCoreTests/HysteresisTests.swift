@@ -30,3 +30,9 @@ import Testing
     #expect(chooseMethod(config: Config(ceiling: 70, floor: 65), nativeSupported: true) == .chie)
     #expect(chooseMethod(config: Config(ceiling: 90, floor: 85), nativeSupported: false) == .chie)
 }
+
+@Test func beforeSleepCutsOffFromCeilingMinus8() {
+    #expect(shouldCutBeforeSleep(percentage: 72, config: .default, current: .connected))
+    #expect(!shouldCutBeforeSleep(percentage: 71, config: .default, current: .connected))
+    #expect(!shouldCutBeforeSleep(percentage: 78, config: .default, current: .cutOff))
+}
