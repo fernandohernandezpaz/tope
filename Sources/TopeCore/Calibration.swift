@@ -1,0 +1,59 @@
+// Calibration mode: discharge to 15%, charge to 100%, hold one hour, back to the cycle.
+
+import Foundation
+
+/// Phase of a calibration. The raw value is the word shown to the user, in Spanish.
+public enum CalibrationPhase: String, Codable, Sendable {
+    /// The adapter is cut off until the battery reaches 15%.
+    case discharge = "descarga"
+    /// The adapter is connected until the battery reaches 100%.
+    case charge = "carga"
+    /// The adapter stays connected for one hour at 100%.
+    case hold = "espera"
+}
+
+/// Current phase of a calibration and when it began.
+public struct CalibrationState: Codable, Equatable, Sendable {
+    /// Percentage at which the discharge ends.
+    static let dischargeTarget = 15
+    /// Percentage at which the charge ends.
+    static let chargeTarget = 100
+    /// Seconds the calibration holds at 100% (one wall-clock hour).
+    static let holdSeconds: TimeInterval = 3600
+
+    /// Current phase.
+    public var phase: CalibrationPhase
+    /// When the current phase began.
+    public var since: Date
+
+    /// Creates a calibration state.
+    public init(phase: CalibrationPhase, since: Date) {
+        self.phase = phase
+        self.since = since
+    }
+
+    /// Computes the state after a new reading. It is pure.
+    ///
+    /// - Parameters:
+    ///   - percentage: current charge.
+    ///   - now: current time.
+    /// - Returns: the next state (`since = now` when the phase changes), the
+    ///   same state if nothing changes, or `nil` when the calibration ends.
+    public func next(percentage: Int, now: Date) -> CalibrationState? {
+        switch phase {
+        case .discharge where percentage <= Self.dischargeTarget:
+            return CalibrationState(phase: .charge, since: now)
+        case .charge where percentage >= Self.chargeTarget:
+            return CalibrationState(phase: .hold, since: now)
+        case .hold where now.timeIntervalSince(since) >= Self.holdSeconds:
+            return nil
+        default:
+            return self
+        }
+    }
+
+    /// Adapter state the phase requires: cut off while discharging, connected otherwise.
+    public var adapter: AdapterState {
+        phase == .discharge ? .cutOff : .connected
+    }
+}
