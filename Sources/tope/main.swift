@@ -4,6 +4,7 @@
 import Darwin
 import Foundation
 import IOKit
+import IOKit.ps
 import IOKit.pwr_mgt
 import TopeCore
 
@@ -292,6 +293,48 @@ let powerCallback: IOServiceInterestCallback = { _, _, messageType, argument in
     }
 }
 
+// `kIOPMMessageClamshellStateChange` is not imported into Swift either:
+// `iokit_family_msg(sub_iokit_powermanagement, 0x100)` = 0xE0000000 | (13 << 14) | 0x100.
+// Verified on 2026-12-01 against IOKit/pwr_mgt/IOPM.h of macOS 26.
+let messageClamshellStateChange: natural_t = 0xE003_4100
+
+/// Runs a tick when the lid opens or closes (general interest of `IOPMrootDomain`).
+let lidCallback: IOServiceInterestCallback = { _, _, messageType, _ in
+    guard messageType == messageClamshellStateChange else { return }
+    MainActor.assumeIsolated { daemonController?.tick() }
+}
+
+/// Runs a tick when the power source changes: charger plugged or unplugged,
+/// adapter cut off or reconnected, or a new percentage.
+let powerSourceCallback: IOPowerSourceCallbackType = { _ in
+    MainActor.assumeIsolated { daemonController?.tick() }
+}
+
+/// Subscribes to the lid changes on the main queue.
+///
+/// - Returns: `false` if the subscription failed; the 60-second timer still runs.
+@MainActor
+func registerLidNotification() -> Bool {
+    let rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+    guard rootDomain != 0, let port = IONotificationPortCreate(kIOMainPortDefault) else { return false }
+    defer { IOObjectRelease(rootDomain) }
+    IONotificationPortSetDispatchQueue(port, .main)
+    var notification: io_object_t = 0
+    return IOServiceAddInterestNotification(
+        port, rootDomain, kIOGeneralInterest, lidCallback, nil, &notification) == KERN_SUCCESS
+}
+
+/// Subscribes to the power source changes on the main run loop.
+///
+/// - Returns: `false` if the subscription failed; the 60-second timer still runs.
+@MainActor
+func registerPowerSourceNotification() -> Bool {
+    guard let source = IOPSNotificationCreateRunLoopSource(powerSourceCallback, nil)?
+        .takeRetainedValue() else { return false }
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+    return true
+}
+
 /// Runs the control loop until a signal stops it.
 ///
 /// Everything runs on the main queue: signals, timer and power notifications.
@@ -330,7 +373,9 @@ func runDaemon() -> Never {
             }
         },
         blockSleep: { sleepAssertion.set($0) },
-        now: Date.init)
+        now: Date.init,
+        environment: readEnvironment,
+        sleep: PmsetSleep())
     daemonController = controller
     controller.start()
 
@@ -361,6 +406,14 @@ func runDaemon() -> Never {
         log.error("no se pudo registrar el aviso de reposo; el ciclo sigue cada 60 s")
     } else {
         IONotificationPortSetDispatchQueue(port, .main)
+    }
+    // Reacting at once matters in the closed-lid mode: unplugging the charger
+    // must restore the sleep within seconds, not after up to 60 s.
+    if !registerPowerSourceNotification() {
+        log.error("no se pudo registrar el aviso de cambio de energía; el ciclo sigue cada 60 s")
+    }
+    if !registerLidNotification() {
+        log.error("no se pudo registrar el aviso de la tapa; el ciclo sigue cada 60 s")
     }
 
     CFRunLoopRun()
