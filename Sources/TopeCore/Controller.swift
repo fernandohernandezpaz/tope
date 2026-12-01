@@ -54,21 +54,37 @@ public final class Controller {
     ///
     /// - Important: Writing `CHIE = 00` is the first write and must stay first:
     ///   a previous run killed with `kill -9` may have left an orphaned `08`.
-    ///   Before it, the previous value is only read, to log it.
+    ///   Before it, the previous value is only read, to log it. Then it chooses
+    ///   the method; if the native limit fails, it falls back to `CHIE`.
     public func start() {
         if let previous = try? chie.read() {
             logger.info("arranque: CHIE estaba en \(previous == .connected ? "00" : "08")")
         }
         connect(reason: "arranque")
+        method = chooseMethod(config: config, nativeSupported: native.isSupported)
+        if method == .native {
+            do {
+                try native.set(config.ceiling)
+                logger.info("método: límite nativo en \(config.ceiling)%")
+            } catch {
+                logger.error("límite nativo falló (\(error)); se usa CHIE")
+                method = .chie
+            }
+        }
+        if method == .chie {
+            logger.info("método: CHIE, tope \(config.ceiling)%, piso \(config.floor)%")
+        }
     }
 
     /// Runs one control cycle: every 60 s, before sleeping and on waking.
     ///
-    /// With the `CHIE` method it reads the battery and `CHIE`, applies `decide`
+    /// With the native method it does nothing. With the `CHIE` method it reads the battery and `CHIE`, applies `decide`
     /// and writes only if the state changes.
     /// - Important: If anything fails, it logs the error and tries to leave the
     ///   adapter connected, so a failure never leaves an orphaned `08`.
     public func tick() {
+        // With the native limit, macOS stops charging by itself.
+        guard method == .chie else { return }
         do {
             try runCycle()
         } catch {

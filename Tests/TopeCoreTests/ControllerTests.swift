@@ -66,3 +66,21 @@ func rig(chie: UInt8 = 0x00, percentage: Int = 78, config: Config = .default,
     #expect(r.smc.writes.last?.bytes == [0x00])
     #expect(!r.logger.errors.isEmpty)
 }
+
+@Test func nativeSupportedDoesNotTouchCHIEInTick() {
+    let r = rig(chie: 0x00, percentage: 85, nativeSupported: true)
+    r.controller.start()
+    #expect(r.controller.method == .native)
+    #expect(r.native.limit == 80)
+    let writesAfterStart = r.smc.writes.count
+    r.controller.tick()
+    #expect(r.smc.writes.count == writesAfterStart)
+}
+
+@Test func nativeFailureFallsBackToChie() {
+    let r = rig(nativeSupported: true)
+    r.native.setError = FakeError()
+    r.controller.start()
+    #expect(r.controller.method == .chie)
+    #expect(!r.logger.errors.isEmpty)
+}
