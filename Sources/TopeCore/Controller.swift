@@ -29,6 +29,9 @@ public enum TickReason: String, Sendable {
     case wake = "despertar"
 }
 
+/// Percentage at or below which the adapter is always reconnected.
+let hardFloor = 10
+
 /// Keeps the battery between floor and ceiling.
 ///
 /// It has no concurrency annotations: the daemon only uses it from the main
@@ -125,6 +128,15 @@ public final class Controller {
     private func runCycle(reason: TickReason?) throws {
         let reading = try battery.read()
         let current = try chie.read()
+        // Hard floor: at 10% or less the adapter is always reconnected, in any
+        // mode, calibration included.
+        if reading.percentage <= hardFloor {
+            if current != .connected {
+                try chie.set(.connected)
+                logger.info("suelo duro: conectado a \(reading.percentage)%")
+            }
+            return
+        }
         let wanted = decide(percentage: reading.percentage, config: config, current: current)
         if wanted != current {
             try chie.set(wanted)

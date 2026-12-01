@@ -102,3 +102,10 @@ func rig(chie: UInt8 = 0x00, percentage: Int = 78, config: Config = .default,
     low.controller.tick(reason: .sleep)
     #expect(low.smc.writes.isEmpty)
 }
+
+@Test func hardFloorReconnectsAt10() {
+    let r = rig(chie: 0x08, percentage: 10, config: Config(ceiling: 80, floor: 75))
+    r.controller.tick()
+    #expect(r.smc.writes.map(\.bytes) == [[0x00]])
+    #expect(r.logger.infos.contains { $0.contains("suelo") })
+}
