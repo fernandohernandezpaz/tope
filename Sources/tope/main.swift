@@ -83,6 +83,10 @@ func printStatus() {
     print("Tope: \(config.ceiling)%, piso: \(config.floor)%"
           + (problem == nil ? "" : " (valores por defecto: no hay un config.json válido)"))
     print("Daemon: \(daemonLoaded() ? "cargado" : "no cargado")")
+    if let calibration = CalibrationState.load(from: Paths.calibration) {
+        let time = calibration.since.formatted(date: .abbreviated, time: .shortened)
+        print("Calibración: \(calibration.phase.rawValue) desde \(time)")
+    }
 }
 
 /// Saves the limits and restarts the daemon if it is loaded.
@@ -113,11 +117,43 @@ func printHelp() {
       sudo tope install             instala el binario y el daemon
       sudo tope uninstall           quita el daemon y deja el adaptador conectado
       sudo tope rescate             emergencia: deja el adaptador conectado (CHIE = 00)
+      sudo tope calibrar            calibra: 15% → 100% → una hora en 100% → ciclo normal
+      sudo tope calibrar cancelar   cancela la calibración en curso
       sudo tope diagnostico [s]     corta y reconecta el adaptador para probarlo;
                                     mantiene el corte s segundos (0–120)
       tope daemon                   bucle de control (lo lanza launchd)
       tope ayuda                    muestra esta ayuda
     """)
+}
+
+// MARK: - Calibration
+
+/// Starts a calibration: saves the discharge phase and restarts the daemon,
+/// which runs it.
+func startCalibration() {
+    guard daemonLoaded() else {
+        printError("tope: instala el daemon primero (sudo tope install)")
+        exit(1)
+    }
+    if let current = CalibrationState.load(from: Paths.calibration) {
+        print("Ya hay una calibración en curso: fase \(current.phase.rawValue)")
+        exit(0)
+    }
+    do {
+        try CalibrationState(phase: .discharge, since: Date()).save(to: Paths.calibration)
+    } catch {
+        printError("tope: no se pudo guardar la calibración: \(error)")
+        exit(1)
+    }
+    restartDaemon()
+    print("Calibración iniciada: descarga hasta 15%, carga hasta 100% y una hora en 100%")
+}
+
+/// Cancels the calibration and restarts the daemon if it is loaded.
+func cancelCalibration() {
+    CalibrationState.delete(at: Paths.calibration)
+    if daemonLoaded() { restartDaemon() }
+    print("Calibración cancelada; sigue el ciclo normal")
 }
 
 // MARK: - Install and uninstall
@@ -206,7 +242,7 @@ func uninstall() {
             printError("tope: no se pudo quitar el límite nativo: \(error)")
         }
     }
-    for path in [Paths.plist, Paths.binary] where FileManager.default.fileExists(atPath: path) {
+    for path in [Paths.plist, Paths.binary, Paths.calibration.path] where FileManager.default.fileExists(atPath: path) {
         do {
             try FileManager.default.removeItem(atPath: path)
             print("Borrado \(path)")
@@ -371,6 +407,12 @@ case .install:
 
 case .uninstall:
     uninstall()
+
+case .calibrate:
+    startCalibration()
+
+case .cancelCalibration:
+    cancelCalibration()
 
 case .diagnostic(let seconds):
     // The daemon and the diagnostic must not write `CHIE` at the same time.
