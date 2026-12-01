@@ -84,3 +84,10 @@ func rig(chie: UInt8 = 0x00, percentage: Int = 78, config: Config = .default,
     #expect(r.controller.method == .chie)
     #expect(!r.logger.errors.isEmpty)
 }
+
+@Test func tickWithReasonLogsState() {
+    let r = rig(chie: 0x00, percentage: 78)
+    r.controller.tick(reason: .wake)
+    #expect(r.logger.infos.contains("despertar: 78%, conectado"))
+    #expect(r.smc.writes.isEmpty)
+}

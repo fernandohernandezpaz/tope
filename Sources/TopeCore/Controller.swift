@@ -19,6 +19,16 @@ public protocol NativeLimitAccess: AnyObject {
     func remove() throws
 }
 
+/// Why a tick runs outside the 60-second timer.
+///
+/// The raw value is the word written in the log, in Spanish.
+public enum TickReason: String, Sendable {
+    /// The system is about to sleep (`kIOMessageSystemWillSleep`).
+    case sleep = "dormir"
+    /// The system woke up, including the short Power Nap wakes (`kIOMessageSystemHasPoweredOn`).
+    case wake = "despertar"
+}
+
 /// Keeps the battery between floor and ceiling.
 ///
 /// It has no concurrency annotations: the daemon only uses it from the main
@@ -82,7 +92,12 @@ public final class Controller {
     /// and writes only if the state changes.
     /// - Important: If anything fails, it logs the error and tries to leave the
     ///   adapter connected, so a failure never leaves an orphaned `08`.
-    public func tick() {
+    ///
+    /// - Parameter reason: if not `nil`, it first logs the reason, the percentage
+    ///   and the `CHIE` state, whatever the method. That line shows in the log
+    ///   that the short wakes reach the daemon.
+    public func tick(reason: TickReason? = nil) {
+        if let reason { logState(reason) }
         // With the native limit, macOS stops charging by itself.
         guard method == .chie else { return }
         do {
@@ -90,6 +105,17 @@ public final class Controller {
         } catch {
             logger.error("ciclo: \(error)")
             connect(reason: "ciclo tras error")
+        }
+    }
+
+    /// Logs a line such as `despertar: 78%, conectado`.
+    private func logState(_ reason: TickReason) {
+        do {
+            let reading = try battery.read()
+            let state = try chie.read() == .connected ? "conectado" : "cortado"
+            logger.info("\(reason.rawValue): \(reading.percentage)%, \(state)")
+        } catch {
+            logger.error("\(reason.rawValue): no se pudo leer el estado: \(error)")
         }
     }
 
