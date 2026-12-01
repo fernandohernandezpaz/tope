@@ -89,7 +89,8 @@ public final class Controller {
     /// Runs one control cycle: every 60 s, before sleeping and on waking.
     ///
     /// With the native method it does nothing. With the `CHIE` method it reads the battery and `CHIE`, applies `decide`
-    /// and writes only if the state changes.
+    /// and writes only if the state changes. Before sleeping it also cuts off
+    /// from ceiling − `sleepMargin`.
     /// - Important: If anything fails, it logs the error and tries to leave the
     ///   adapter connected, so a failure never leaves an orphaned `08`.
     ///
@@ -101,7 +102,7 @@ public final class Controller {
         // With the native limit, macOS stops charging by itself.
         guard method == .chie else { return }
         do {
-            try runCycle()
+            try runCycle(reason: reason)
         } catch {
             logger.error("ciclo: \(error)")
             connect(reason: "ciclo tras error")
@@ -119,14 +120,25 @@ public final class Controller {
         }
     }
 
-    /// Applies the hysteresis with the current percentage and `CHIE` state.
-    private func runCycle() throws {
+    /// Applies the hysteresis with the current percentage and `CHIE` state and,
+    /// before sleeping, the tolerance rule.
+    private func runCycle(reason: TickReason?) throws {
         let reading = try battery.read()
         let current = try chie.read()
         let wanted = decide(percentage: reading.percentage, config: config, current: current)
-        guard wanted != current else { return }
-        try chie.set(wanted)
-        logger.info("\(wanted == .cutOff ? "cortado" : "conectado") a \(reading.percentage)%")
+        if wanted != current {
+            try chie.set(wanted)
+            logger.info("\(wanted == .cutOff ? "cortado" : "conectado") a \(reading.percentage)%")
+        }
+        // While asleep the daemon only acts on the short wakes, so charging can
+        // overshoot the ceiling; cutting off from ceiling − `sleepMargin` keeps
+        // it within the approved tolerance (ceiling + 10). Same with the lid
+        // open or closed.
+        if reason == .sleep,
+           shouldCutBeforeSleep(percentage: reading.percentage, config: config, current: wanted) {
+            try chie.set(.cutOff)
+            logger.info("dormir: cortado a \(reading.percentage)% (tolerancia)")
+        }
     }
 
     /// Stops the daemon leaving the adapter connected.

@@ -91,3 +91,14 @@ func rig(chie: UInt8 = 0x00, percentage: Int = 78, config: Config = .default,
     #expect(r.logger.infos.contains("despertar: 78%, conectado"))
     #expect(r.smc.writes.isEmpty)
 }
+
+@Test func sleepCutsOffByTolerance() {
+    let r = rig(chie: 0x00, percentage: 74)
+    r.controller.tick(reason: .sleep)
+    #expect(r.smc.writes.map(\.bytes) == [[0x08]])
+    #expect(r.logger.infos.contains("dormir: cortado a 74% (tolerancia)"))
+
+    let low = rig(chie: 0x00, percentage: 71)
+    low.controller.tick(reason: .sleep)
+    #expect(low.smc.writes.isEmpty)
+}
