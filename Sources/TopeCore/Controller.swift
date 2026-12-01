@@ -1,0 +1,81 @@
+// Control loop of the daemon: start, periodic tick and stop.
+// Log messages are in Spanish: the log is what the user reads.
+
+/// Apple's native charge limit.
+///
+/// It is a protocol so the controller can be tested without PowerUI; the real
+/// implementation is `PowerUILimit`.
+public protocol NativeLimitAccess: AnyObject {
+    /// Whether the system supports the native limit (`isMCLSupported`).
+    var isSupported: Bool { get }
+    /// Sets the native limit and checks that it was applied.
+    ///
+    /// - Parameter limit: maximum percentage.
+    /// - Throws: an error if the call fails or the value is not reflected.
+    func set(_ limit: Int) throws
+    /// Removes the native limit (back to 100%).
+    ///
+    /// - Throws: an error if the call fails.
+    func remove() throws
+}
+
+/// Keeps the battery between floor and ceiling.
+///
+/// It has no concurrency annotations: the daemon only uses it from the main
+/// queue (see `main.swift`).
+public final class Controller {
+    /// Method in use.
+    public private(set) var method: Method = .chie
+
+    private let config: Config
+    private let chie: CHIEControl
+    private let battery: BatterySource
+    private let native: NativeLimitAccess
+    private let logger: Logger
+
+    /// Creates the controller.
+    ///
+    /// - Parameters:
+    ///   - config: ceiling and floor.
+    ///   - chie: control of the adapter.
+    ///   - battery: source of readings.
+    ///   - native: Apple's native limit.
+    ///   - logger: destination of the log messages.
+    public init(config: Config, chie: CHIEControl, battery: BatterySource,
+                native: NativeLimitAccess, logger: Logger) {
+        self.config = config
+        self.chie = chie
+        self.battery = battery
+        self.native = native
+        self.logger = logger
+    }
+
+    /// Starts the daemon: leaves the adapter connected before anything else.
+    ///
+    /// - Important: Writing `CHIE = 00` is the first write and must stay first:
+    ///   a previous run killed with `kill -9` may have left an orphaned `08`.
+    ///   Before it, the previous value is only read, to log it.
+    public func start() {
+        if let previous = try? chie.read() {
+            logger.info("arranque: CHIE estaba en \(previous == .connected ? "00" : "08")")
+        }
+        connect(reason: "arranque")
+    }
+
+    /// Stops the daemon leaving the adapter connected.
+    ///
+    /// - Important: Called on SIGTERM, SIGINT and SIGHUP, and on exit after an error.
+    public func stop() {
+        connect(reason: "detención")
+    }
+
+    /// Writes `CHIE = 00` and logs the result.
+    private func connect(reason: String) {
+        do {
+            try chie.set(.connected)
+            logger.info("\(reason): CHIE = 00")
+        } catch {
+            logger.error("\(reason): no se pudo escribir CHIE = 00: \(error)")
+        }
+    }
+}
