@@ -251,6 +251,12 @@ case .help:
     printHelp()
 
 case .diagnostic(let seconds):
+    // The daemon and the diagnostic must not write `CHIE` at the same time.
+    if daemonLoaded() {
+        printError("tope: el daemon está cargado; detenlo antes con "
+                   + "«sudo launchctl bootout system/\(Paths.label)»")
+        exit(1)
+    }
     // While it runs, neither Ctrl-C nor closing the terminal can interrupt it:
     // there may be no daemon to reconnect, and an orphaned `08` would leave the
     // Mac without charging.
