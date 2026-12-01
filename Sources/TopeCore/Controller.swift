@@ -52,6 +52,10 @@ public final class Controller {
     private let saveCalibration: (CalibrationState?) -> Void
     private let blockSleep: (Bool) -> Void
     private let now: () -> Date
+    private let environment: () -> Environment
+    private let sleep: SleepControl?
+    /// Whether this controller disabled the system sleep and has not restored it yet.
+    private var sleepDisabled = false
 
     /// Creates the controller.
     ///
@@ -65,12 +69,19 @@ public final class Controller {
     ///   - saveCalibration: persists each phase change; receives `nil` when it ends.
     ///   - blockSleep: keeps the Mac awake on inactivity (`true`) or lets it sleep (`false`).
     ///   - now: clock, injectable for tests.
+    ///   - environment: reads the closed-lid signals; by default the mode is off.
+    ///   - sleep: disables and restores the system sleep; `nil` turns the
+    ///     closed-lid mode off.
     public init(config: Config, chie: CHIEControl, battery: BatterySource,
                 native: NativeLimitAccess, logger: Logger,
                 calibration: CalibrationState? = nil,
                 saveCalibration: @escaping (CalibrationState?) -> Void = { _ in },
                 blockSleep: @escaping (Bool) -> Void = { _ in },
-                now: @escaping () -> Date = Date.init) {
+                now: @escaping () -> Date = Date.init,
+                environment: @escaping () -> Environment = {
+                    Environment(lidClosed: false, externalDisplay: false, physicalCharger: false)
+                },
+                sleep: SleepControl? = nil) {
         self.config = config
         self.chie = chie
         self.battery = battery
@@ -80,6 +91,8 @@ public final class Controller {
         self.saveCalibration = saveCalibration
         self.blockSleep = blockSleep
         self.now = now
+        self.environment = environment
+        self.sleep = sleep
     }
 
     /// Starts the daemon: leaves the adapter connected before anything else.
@@ -161,7 +174,7 @@ public final class Controller {
     /// before sleeping, the tolerance rule.
     private func runCycle(reason: TickReason?) throws {
         let reading = try battery.read()
-        let current = try chie.read()
+        var current = try chie.read()
         // Hard floor: at 10% or less the adapter is always reconnected, in any
         // mode, calibration included.
         if reading.percentage <= hardFloor {
@@ -171,21 +184,60 @@ public final class Controller {
             }
             return
         }
+        let closedLid = sleep != nil && environment().closedLidMode
+        // Out of the closed-lid mode the sleep must never stay disabled.
+        if !closedLid && sleepDisabled {
+            try restoreSleep()
+            logger.info("tapa: reposo restaurado")
+        }
+        // The calibration ignores the closed-lid rules: closing the lid sleeps
+        // the Mac and pauses it, as the design says.
         if try runCalibration(percentage: reading.percentage, current: current) { return }
+
+        // Entering the mode with the adapter already cut off and the sleep
+        // still enabled: reconnect first, then let the cycle decide.
+        if closedLid && current == .cutOff && !sleepDisabled {
+            try setAdapter(.connected, closedLid: true)
+            logger.info("tapa cerrada: se reconecta")
+            current = .connected
+        }
         let wanted = decide(percentage: reading.percentage, config: config, current: current)
         if wanted != current {
-            try chie.set(wanted)
+            try setAdapter(wanted, closedLid: closedLid)
             logger.info("\(wanted == .cutOff ? "cortado" : "conectado") a \(reading.percentage)%")
         }
         // While asleep the daemon only acts on the short wakes, so charging can
         // overshoot the ceiling; cutting off from ceiling − `sleepMargin` keeps
-        // it within the approved tolerance (ceiling + 10). Same with the lid
-        // open or closed.
-        if reason == .sleep,
+        // it within the approved tolerance (ceiling + 10). Not in the closed-lid
+        // mode, so the Mac is never left asleep and cut off with the lid closed.
+        if reason == .sleep, !closedLid,
            shouldCutBeforeSleep(percentage: reading.percentage, config: config, current: wanted) {
             try chie.set(.cutOff)
             logger.info("dormir: cortado a \(reading.percentage)% (tolerancia)")
         }
+    }
+
+    /// Sets the adapter, wrapping it with the sleep control in the closed-lid mode.
+    ///
+    /// - Important: In the closed-lid mode the sleep is disabled **before**
+    ///   cutting off (if disabling fails, the cut never happens) and restored
+    ///   **after** reconnecting.
+    private func setAdapter(_ state: AdapterState, closedLid: Bool) throws {
+        if state == .cutOff && closedLid {
+            try sleep?.disable()
+            sleepDisabled = true
+        }
+        try chie.set(state)
+        if state == .connected && (closedLid || sleepDisabled) {
+            try restoreSleep()
+        }
+    }
+
+    /// Restores the system sleep, if there is a sleep control.
+    private func restoreSleep() throws {
+        guard let sleep else { return }
+        try sleep.restore()
+        sleepDisabled = false
     }
 
     /// Advances the calibration, if there is one, and sets the adapter its phase needs.
@@ -223,13 +275,21 @@ public final class Controller {
         blockSleep(false)
     }
 
-    /// Writes `CHIE = 00` and logs the result.
+    /// Writes `CHIE = 00`, then restores the system sleep, and logs the result.
+    ///
+    /// Used on start, on stop and after an error, so none of them can leave
+    /// `08` or `SleepDisabled = 1` behind.
     private func connect(reason: String) {
         do {
             try chie.set(.connected)
             logger.info("\(reason): CHIE = 00")
         } catch {
             logger.error("\(reason): no se pudo escribir CHIE = 00: \(error)")
+        }
+        do {
+            try restoreSleep()
+        } catch {
+            logger.error("\(reason): no se pudo restaurar el reposo: \(error)")
         }
     }
 }

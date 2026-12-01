@@ -167,3 +167,64 @@ final class CalibrationRig {
     #expect(r.smc.keys["CHIE"] == [0x08])
     #expect(r.logger.infos.contains("calibración terminada"))
 }
+
+/// Controller with an injectable environment and a fake sleep control.
+final class ClosedLidRig {
+    let smc: FakeSMC
+    let battery: FakeBattery
+    let logger = FakeLogger()
+    var environment = Environment(lidClosed: true, externalDisplay: true, physicalCharger: true)
+    var controller: Controller!
+
+    init(chie: UInt8, percentage: Int) {
+        smc = FakeSMC(keys: ["CHIE": [chie]])
+        battery = FakeBattery(percentage: percentage)
+        controller = Controller(
+            config: .default, chie: CHIEControl(smc: smc), battery: battery,
+            native: FakeNativeLimit(), logger: logger,
+            environment: { [unowned self] in self.environment },
+            sleep: FakeSleep(smc: smc))
+    }
+}
+
+@Test func cutWithLidClosedDisablesSleepFirst() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 80)
+    r.controller.tick()
+    #expect(r.smc.events == ["disable", "CHIE=08"])
+}
+
+@Test func reconnectWithLidClosedRestoresAfter() {
+    let r = ClosedLidRig(chie: 0x08, percentage: 75)
+    r.controller.tick()
+    #expect(r.smc.events == ["CHIE=00", "restore"])
+}
+
+@Test func leavingModeRestoresSleep() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 80)
+    r.controller.tick()
+    r.environment = Environment(lidClosed: true, externalDisplay: true, physicalCharger: false)
+    r.controller.tick()
+    #expect(r.smc.events == ["disable", "CHIE=08", "restore"])
+}
+
+@Test func enteringWithAdapterCutReconnectsFirst() {
+    let r = ClosedLidRig(chie: 0x08, percentage: 85)
+    r.controller.tick()
+    #expect(r.smc.events == ["CHIE=00", "restore", "disable", "CHIE=08"])
+    #expect(r.logger.infos.contains("tapa cerrada: se reconecta"))
+}
+
+@Test func startAndStopRestoreSleep() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 78)
+    r.controller.start()
+    #expect(Array(r.smc.events.prefix(2)) == ["CHIE=00", "restore"])
+    r.smc.events = []
+    r.controller.stop()
+    #expect(r.smc.events == ["CHIE=00", "restore"])
+}
+
+@Test func sleepInClosedLidModeDoesNotCutByTolerance() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 74)
+    r.controller.tick(reason: .sleep)
+    #expect(r.smc.writes.isEmpty)
+}
