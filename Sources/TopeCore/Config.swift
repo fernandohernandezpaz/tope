@@ -1,5 +1,7 @@
 // Configuration of the limiter: ceiling and floor, with validation and persistence.
 
+import Foundation
+
 /// Charge limits: the adapter is cut off at the ceiling and reconnected at the floor.
 public struct Config: Codable, Equatable, Sendable {
     /// Percentage at which charging stops (the adapter is cut off).
@@ -47,6 +49,39 @@ public struct Config: Codable, Equatable, Sendable {
             throw ConfigError.invalidFloor(floor: floor, ceiling: ceiling)
         }
         return Config(ceiling: ceiling, floor: floor)
+    }
+
+    /// Loads the configuration from a JSON file and validates it.
+    ///
+    /// Never fails: the daemon must start even with a corrupt or hand-edited file.
+    ///
+    /// - Parameter url: path of `config.json`.
+    /// - Returns: the configuration, or `.default` together with a description of
+    ///   the problem (in Spanish, for the log) if the file is missing, cannot be
+    ///   decoded or has out-of-range values.
+    public static func load(from url: URL) -> (config: Config, problem: String?) {
+        do {
+            let data = try Data(contentsOf: url)
+            let decoded = try JSONDecoder().decode(Config.self, from: data)
+            // Decoding does not validate: an edited file could hold any number.
+            return (try make(ceiling: decoded.ceiling, floor: decoded.floor), nil)
+        } catch {
+            return (.default, "configuración inválida en \(url.path) (\(error)); se usa 80/75")
+        }
+    }
+
+    /// Saves the configuration as JSON, creating the directory if it is missing.
+    ///
+    /// The write is atomic, so a crash never leaves a half-written file.
+    ///
+    /// - Parameter url: path of `config.json`.
+    /// - Throws: the error from creating the directory or writing the file.
+    public func save(to url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(self).write(to: url, options: .atomic)
     }
 }
 
