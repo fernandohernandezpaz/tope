@@ -24,3 +24,9 @@ import Testing
 @Test func aboveTheCeilingCutsOff() {
     #expect(decide(percentage: 95, config: .default, current: .connected) == .cutOff)
 }
+
+@Test func nativeOnlyIfSupportedAndCeilingAtLeast80() {
+    #expect(chooseMethod(config: Config(ceiling: 80, floor: 75), nativeSupported: true) == .native)
+    #expect(chooseMethod(config: Config(ceiling: 70, floor: 65), nativeSupported: true) == .chie)
+    #expect(chooseMethod(config: Config(ceiling: 90, floor: 85), nativeSupported: false) == .chie)
+}
