@@ -16,3 +16,14 @@ import Testing
     #expect(lines[0].hasSuffix("[INFO] arranque"))
     #expect(lines[1].hasSuffix("[ERROR] falla"))
 }
+
+@Test func rotatesAboveMax() throws {
+    let url = try temporaryDirectory().appendingPathComponent("tope.log")
+    let log = FileLog(url: url, maxBytes: 100)
+    for i in 1...5 { log.info("línea número \(i) de la prueba") }
+    let rotated = URL(fileURLWithPath: url.path + ".1")
+    #expect(FileManager.default.fileExists(atPath: rotated.path))
+    let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? .max
+    #expect(size <= 100)
+    #expect(try String(contentsOf: url, encoding: .utf8).contains("línea número 5"))
+}

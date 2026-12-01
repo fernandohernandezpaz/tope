@@ -15,7 +15,8 @@ public protocol Logger: AnyObject {
 /// Log in a text file, one line per message.
 ///
 /// Line format: `2026-11-30T14:05:00-06:00 [INFO] message` (ISO 8601 with the
-/// local time zone).
+/// local time zone). Above `maxBytes` the file is renamed to `<url>.1`,
+/// replacing the previous copy, and a new one is started.
 /// - Important: It never throws: if writing fails, the message goes to `stderr`,
 ///   which launchd saves in `tope.stderr.log`.
 public final class FileLog: Logger {
@@ -48,6 +49,7 @@ public final class FileLog: Logger {
     private func append(_ level: String, _ message: String) {
         let line = Data("\(formatter.string(from: now())) [\(level)] \(message)\n".utf8)
         do {
+            try rotateIfNeeded(adding: line.count)
             if !FileManager.default.fileExists(atPath: url.path) {
                 try FileManager.default.createDirectory(
                     at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -60,5 +62,17 @@ public final class FileLog: Logger {
         } catch {
             FileHandle.standardError.write(line)
         }
+    }
+
+    /// Renames the file to `<url>.1`, replacing the previous copy, if adding
+    /// `bytes` would exceed `maxBytes`.
+    private func rotateIfNeeded(adding bytes: Int) throws {
+        let manager = FileManager.default
+        guard let size = try? manager.attributesOfItem(atPath: url.path)[.size] as? Int,
+              size > 0, size + bytes > maxBytes
+        else { return }
+        let rotated = URL(fileURLWithPath: url.path + ".1")
+        if manager.fileExists(atPath: rotated.path) { try manager.removeItem(at: rotated) }
+        try manager.moveItem(at: url, to: rotated)
     }
 }
