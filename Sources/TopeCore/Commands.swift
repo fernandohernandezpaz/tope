@@ -13,9 +13,10 @@ public enum Command: Equatable {
     case set(ceiling: Int, floor: Int?)
     /// Installs the binary and the LaunchDaemon (`install`).
     case install
-    /// Removes the LaunchDaemon and the binary, leaving `CHIE = 00` (`uninstall`).
+    /// Removes the LaunchDaemon and the binary, leaving `CHIE = 00` and the system
+    /// sleep enabled (`uninstall`).
     case uninstall
-    /// Emergency (`rescate`): only sets `CHIE = 00`.
+    /// Emergency (`rescate`): sets `CHIE = 00` and restores the system sleep.
     case rescue
     /// Yes/no gate (`diagnostico`): cuts off, confirms the switch to battery and
     /// reconnects. `seconds` is how long the cut is held after confirming it.

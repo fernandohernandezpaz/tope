@@ -50,6 +50,20 @@ func run(_ path: String, _ arguments: [String]) -> Int32 {
     }
 }
 
+/// Restores the system sleep (`pmset -a disablesleep 0`) and prints the result.
+///
+/// The closed-lid mode may have left `SleepDisabled = 1` if the daemon died
+/// without stopping; `rescate` and `uninstall` must never leave it behind.
+func restoreSystemSleep() {
+    do {
+        try PmsetSleep().restore()
+        print("Reposo del sistema restaurado (SleepDisabled = 0)")
+    } catch {
+        printError("tope: no se pudo restaurar el reposo: \(error). "
+                   + "Ejecuta «sudo pmset -a disablesleep 0»")
+    }
+}
+
 /// Whether launchd has the daemon loaded (`launchctl print` exits with 0).
 func daemonLoaded() -> Bool {
     run("/bin/launchctl", ["print", "system/\(Paths.label)"]) == 0
@@ -118,6 +132,7 @@ func printHelp() {
       sudo tope install             instala el binario y el daemon
       sudo tope uninstall           quita el daemon y deja el adaptador conectado
       sudo tope rescate             emergencia: deja el adaptador conectado (CHIE = 00)
+                                    y el reposo del sistema activo
       sudo tope calibrar            calibra: 15% → 100% → una hora en 100% → ciclo normal
       sudo tope calibrar cancelar   cancela la calibración en curso
       sudo tope diagnostico [s]     corta y reconecta el adaptador para probarlo;
@@ -219,7 +234,8 @@ func install() {
     }
 }
 
-/// Removes the LaunchDaemon and the binary, leaving the adapter connected.
+/// Removes the LaunchDaemon and the binary, leaving the adapter connected and
+/// the system sleep enabled.
 /// Keeps the configuration and the logs.
 func uninstall() {
     if daemonLoaded() {
@@ -234,6 +250,7 @@ func uninstall() {
     } catch {
         printError("tope: no se pudo escribir CHIE = 00: \(error)")
     }
+    restoreSystemSleep()
     let native = PowerUILimit()
     if native.isSupported {
         do {
@@ -496,5 +513,6 @@ case .rescue:
     } catch {
         printError("tope: no se pudo reconectar: \(error)")
     }
+    restoreSystemSleep()
     printCHIE(chie)
 }
