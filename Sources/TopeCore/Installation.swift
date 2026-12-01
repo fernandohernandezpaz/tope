@@ -24,3 +24,19 @@ public func daemonPlist() -> Data {
     // Serializing a literal dictionary of plist types cannot fail.
     return try! PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
 }
+
+/// Finds the LaunchAgent of `battery` in every user's home.
+///
+/// `install` refuses to continue if it finds one, so the two tools never write
+/// `CHIE` at the same time.
+///
+/// - Parameter usersDirectory: directory with the homes; `/Users` by default.
+/// - Returns: each `<user>/Library/LaunchAgents/battery.plist` that exists.
+public func findBatteryAgents(usersDirectory: URL = URL(fileURLWithPath: "/Users")) -> [URL] {
+    let manager = FileManager.default
+    let users = (try? manager.contentsOfDirectory(atPath: usersDirectory.path)) ?? []
+    return users.sorted().compactMap { user in
+        let plist = usersDirectory.appendingPathComponent("\(user)/Library/LaunchAgents/battery.plist")
+        return manager.fileExists(atPath: plist.path) ? plist : nil
+    }
+}
