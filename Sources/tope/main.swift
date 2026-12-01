@@ -120,6 +120,103 @@ func printHelp() {
     """)
 }
 
+// MARK: - Install and uninstall
+
+/// Installs the binary and the LaunchDaemon, and starts it.
+func install() {
+    let agents = findBatteryAgents()
+    guard agents.isEmpty else {
+        printError("tope: battery está instalado. Desactívalo antes con:")
+        for agent in agents {
+            // `/Users/<user>/Library/LaunchAgents/battery.plist` → `<user>`.
+            let user = agent.pathComponents.dropLast(3).last ?? "<usuario>"
+            printError("  launchctl bootout gui/$(id -u \(user)) \(agent.path) && rm \(agent.path)")
+        }
+        exit(1)
+    }
+    do {
+        if daemonLoaded() {
+            run("/bin/launchctl", ["bootout", "system/\(Paths.label)"])
+            print("Daemon anterior detenido")
+        }
+
+        // `Bundle.main.executableURL` is absolute; `CommandLine.arguments[0]` may be relative.
+        guard let source = Bundle.main.executableURL?.resolvingSymlinksInPath() else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let manager = FileManager.default
+        let binary = URL(fileURLWithPath: Paths.binary)
+        try manager.createDirectory(
+            at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if source.path != binary.path {
+            if manager.fileExists(atPath: binary.path) { try manager.removeItem(at: binary) }
+            try manager.copyItem(at: source, to: binary)
+        }
+        // Owned by root with mode 755: launchd runs it as root, so no other user
+        // may be able to replace it.
+        try manager.setAttributes(
+            [.ownerAccountID: 0, .groupOwnerAccountID: 0, .posixPermissions: 0o755],
+            ofItemAtPath: binary.path)
+        guard run("/usr/bin/codesign", ["-s", "-", "-f", binary.path]) == 0 else {
+            throw CocoaError(.executableNotLoadable)
+        }
+        print("Binario instalado en \(Paths.binary)")
+
+        if !manager.fileExists(atPath: Paths.config.path) {
+            try Config.default.save(to: Paths.config)
+            print("Configuración creada: tope 80%, piso 75%")
+        }
+
+        let plist = URL(fileURLWithPath: Paths.plist)
+        try daemonPlist().write(to: plist, options: .atomic)
+        try manager.setAttributes(
+            [.ownerAccountID: 0, .groupOwnerAccountID: 0, .posixPermissions: 0o644],
+            ofItemAtPath: plist.path)
+        guard run("/bin/launchctl", ["bootstrap", "system", plist.path]) == 0 else {
+            throw CocoaError(.executableLoad)
+        }
+        print("Daemon instalado y en marcha (\(Paths.label))")
+    } catch {
+        printError("tope: la instalación falló: \(error)")
+        exit(1)
+    }
+}
+
+/// Removes the LaunchDaemon and the binary, leaving the adapter connected.
+/// Keeps the configuration and the logs.
+func uninstall() {
+    if daemonLoaded() {
+        // On SIGTERM the daemon itself writes `CHIE = 00`.
+        run("/bin/launchctl", ["bootout", "system/\(Paths.label)"])
+        print("Daemon detenido")
+    }
+    // Written again directly, in case the daemon could not do it.
+    let chie = CHIEControl(smc: openSMC())
+    do {
+        try chie.set(.connected)
+    } catch {
+        printError("tope: no se pudo escribir CHIE = 00: \(error)")
+    }
+    let native = PowerUILimit()
+    if native.isSupported {
+        do {
+            try native.remove()
+            print("Límite nativo quitado")
+        } catch {
+            printError("tope: no se pudo quitar el límite nativo: \(error)")
+        }
+    }
+    for path in [Paths.plist, Paths.binary] where FileManager.default.fileExists(atPath: path) {
+        do {
+            try FileManager.default.removeItem(atPath: path)
+            print("Borrado \(path)")
+        } catch {
+            printError("tope: no se pudo borrar \(path): \(error)")
+        }
+    }
+    printCHIE(chie)
+}
+
 // MARK: - Daemon
 
 /// Controller of the running daemon. Only touched from the main queue.
@@ -250,6 +347,12 @@ case .set(let ceiling, let floor):
 case .help:
     printHelp()
 
+case .install:
+    install()
+
+case .uninstall:
+    uninstall()
+
 case .diagnostic(let seconds):
     // The daemon and the diagnostic must not write `CHIE` at the same time.
     if daemonLoaded() {
@@ -280,8 +383,4 @@ case .rescue:
         printError("tope: no se pudo reconectar: \(error)")
     }
     printCHIE(chie)
-
-default:
-    printError("tope: comando todavía no implementado")
-    exit(1)
 }
