@@ -57,6 +57,8 @@ public enum Paths {
     public static let plist = "/Library/LaunchDaemons/io.github.fernandohernandezpaz.tope.plist"
     /// launchd label of the daemon.
     public static let label = "io.github.fernandohernandezpaz.tope"
+    /// State of the calibration in progress; it only exists while one runs.
+    public static let calibration = URL(fileURLWithPath: "/Library/Application Support/tope/calibracion.json")
 }
 
 /// Maximum number of seconds `diagnostico` can hold the cut.

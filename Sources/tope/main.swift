@@ -222,6 +222,9 @@ func uninstall() {
 /// Controller of the running daemon. Only touched from the main queue.
 var daemonController: Controller?
 
+/// Keeps the Mac awake on inactivity while a calibration runs.
+let sleepAssertion = SleepAssertion()
+
 /// Connection to the root power domain, needed to answer sleep notifications.
 // `nonisolated(unsafe)`: the C power callback reads it, and it only runs on the
 // main queue (the notification port is attached to `.main`).
@@ -273,9 +276,25 @@ func runDaemon() -> Never {
         log.error("no se pudo abrir el SMC: \(error)")
         exit(1)
     }
+    // A calibration saved before a daemon or Mac restart resumes from its phase,
+    // after `start()` has written `CHIE = 00` as always.
     let controller = Controller(
         config: config, chie: CHIEControl(smc: smc), battery: IOPSBattery(),
-        native: PowerUILimit(), logger: log)
+        native: PowerUILimit(), logger: log,
+        calibration: CalibrationState.load(from: Paths.calibration),
+        saveCalibration: { state in
+            guard let state else {
+                CalibrationState.delete(at: Paths.calibration)
+                return
+            }
+            do {
+                try state.save(to: Paths.calibration)
+            } catch {
+                log.error("no se pudo guardar la calibración: \(error)")
+            }
+        },
+        blockSleep: { sleepAssertion.set($0) },
+        now: Date.init)
     daemonController = controller
     controller.start()
 
