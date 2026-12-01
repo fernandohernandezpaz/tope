@@ -29,3 +29,33 @@ final class FakeSMC: SMCAccess {
         if !ignoreWrites { keys[key] = bytes }
     }
 }
+
+/// Generic error thrown by the fakes when asked to fail.
+struct FakeError: Error, Equatable {}
+
+/// Fake battery: returns fixed readings or follows the `CHIE` of a `FakeSMC`.
+final class FakeBattery: BatterySource {
+    /// Percentage returned by every reading.
+    var percentage: Int
+    /// If not `nil`, `onBattery` is derived from its `CHIE` (`08` = on battery).
+    var smc: FakeSMC?
+    /// Value of `onBattery` when there is no `smc`.
+    var onBattery: Bool
+    /// If not `nil`, reading number n (from 1) and the following ones throw `FakeError`.
+    var failFromRead: Int?
+    /// Readings made so far.
+    private(set) var reads = 0
+
+    init(percentage: Int = 80, onBattery: Bool = false, smc: FakeSMC? = nil) {
+        self.percentage = percentage
+        self.onBattery = onBattery
+        self.smc = smc
+    }
+
+    func read() throws -> BatteryReading {
+        reads += 1
+        if let failFromRead, reads >= failFromRead { throw FakeError() }
+        let runningOnBattery = smc.map { $0.keys["CHIE"] == [0x08] } ?? onBattery
+        return BatteryReading(percentage: percentage, chargerConnected: true, onBattery: runningOnBattery)
+    }
+}
