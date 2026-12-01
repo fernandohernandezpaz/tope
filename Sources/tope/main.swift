@@ -72,4 +72,8 @@ case .rescue:
         printError("tope: no se pudo reconectar: \(error)")
     }
     printCHIE(chie)
+
+default:
+    printError("tope: comando todavía no implementado")
+    exit(1)
 }
