@@ -176,11 +176,13 @@ final class ClosedLidRig {
     var environment = Environment(lidClosed: true, externalDisplay: true, physicalCharger: true)
     /// Times the controller read the environment.
     var environmentReads = 0
+    let sleep: FakeSleep
     var controller: Controller!
 
     init(chie: UInt8, percentage: Int, enabled: Bool = true, calibration: CalibrationState? = nil) {
         smc = FakeSMC(keys: ["CHIE": [chie]])
         battery = FakeBattery(percentage: percentage)
+        sleep = FakeSleep(smc: smc)
         controller = Controller(
             config: .default, chie: CHIEControl(smc: smc), battery: battery,
             native: FakeNativeLimit(), logger: logger,
@@ -190,7 +192,7 @@ final class ClosedLidRig {
                 self.environmentReads += 1
                 return self.environment
             },
-            sleep: FakeSleep(smc: smc))
+            sleep: sleep)
     }
 }
 
@@ -327,4 +329,36 @@ let lidOpen = Environment(lidClosed: false, externalDisplay: true, physicalCharg
     r.environment = lidOpen
     r.controller.tick(reason: .sleep)
     #expect(r.smc.keys["CHIE"] == [0x08])
+}
+
+/// Anti-goal: a failed cut must not leave the sleep disabled.
+@Test func failedCutRestoresSleep() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 80)
+    r.smc.ignoreWrites = true
+    r.controller.tick()
+    #expect(r.smc.events == ["disable", "CHIE=08", "CHIE=00", "restore"])
+}
+
+/// If disabling the sleep fails, the adapter is never cut off.
+@Test func failedDisableNeverCuts() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 80)
+    r.sleep.disableFails = true
+    r.controller.tick()
+    #expect(r.smc.keys["CHIE"] == [0x00])
+    #expect(!r.smc.events.contains("CHIE=08"))
+}
+
+/// A failed restore keeps the fast poll on, so the next tick retries it.
+@Test func failedRestoreKeepsFastPollAndRetries() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 80)
+    r.environment = lidOpen
+    r.controller.tick()
+    r.environment = Environment(lidClosed: false, externalDisplay: true, physicalCharger: false)
+    r.sleep.restoreFails = true
+    r.controller.tick()
+    #expect(r.controller.fastPoll)
+    r.sleep.restoreFails = false
+    r.smc.events = []
+    r.controller.tick()
+    #expect(r.smc.events.first == "restore")
 }

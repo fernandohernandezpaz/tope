@@ -118,6 +118,18 @@ final class FakeSleep: SleepControl {
         self.smc = smc
     }
 
-    func disable() throws { smc.events.append("disable") }
-    func restore() throws { smc.events.append("restore") }
+    /// If `true`, `disable` throws `FakeError` without recording anything.
+    var disableFails = false
+    /// If `true`, `restore` throws `FakeError` without recording anything.
+    var restoreFails = false
+
+    func disable() throws {
+        if disableFails { throw FakeError() }
+        smc.events.append("disable")
+    }
+
+    func restore() throws {
+        if restoreFails { throw FakeError() }
+        smc.events.append("restore")
+    }
 }
