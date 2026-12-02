@@ -64,15 +64,33 @@ public final class PmsetSleep: SleepControl {
     public func restore() throws { try pmset("0") }
 
     private func pmset(_ value: String) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-        process.arguments = ["-a", "disablesleep", value]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw SleepControlError.pmsetFailed(process.terminationStatus)
-        }
+        let status = try runWithoutRunLoop("/usr/bin/pmset", ["-a", "disablesleep", value])
+        guard status == 0 else { throw SleepControlError.pmsetFailed(status) }
     }
+}
+
+/// Runs a program, discarding its output, and waits for it to end.
+///
+/// - Important: It must not wait with `Process.waitUntilExit()`, which runs the
+///   current run loop while it waits. In the daemon, that delivered the
+///   power-source notification caused by writing `CHIE = 00` in the middle of
+///   `stop()`; its tick cut off again and the daemon exited with `CHIE = 08`
+///   (seen on 2026-12-01 after a SIGTERM). A semaphore blocks without running it.
+///
+/// - Parameters:
+///   - executable: absolute path of the program.
+///   - arguments: its arguments.
+/// - Returns: the exit status.
+/// - Throws: the error from launching the program.
+func runWithoutRunLoop(_ executable: String, _ arguments: [String]) throws -> Int32 {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    let finished = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in finished.signal() }
+    try process.run()
+    finished.wait()
+    return process.terminationStatus
 }
