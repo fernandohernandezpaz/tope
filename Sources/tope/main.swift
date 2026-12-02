@@ -446,6 +446,26 @@ func runDaemon() -> Never {
     timer.setEventHandler { MainActor.assumeIsolated { daemonController?.tick() } }
     timer.resume()
 
+    // With the closed-lid mode enabled and the adapter cut off, neither
+    // unplugging nor plugging in the charger sends a power-source notification:
+    // for macOS the Mac already runs on battery (verified on 2026-12-01 on
+    // macOS 26.7.3, M4 Pro). Polling every 2 s while `fastPoll` holds restores
+    // the sleep within about 2 s of unplugging, instead of up to 60 s with the
+    // lid closed and the Mac on battery. With the mode off there is no fast poll.
+    var fastTimer: DispatchSourceTimer?
+    if config.closedLid {
+        let source = DispatchSource.makeTimerSource(queue: .main)
+        source.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
+        source.setEventHandler {
+            MainActor.assumeIsolated {
+                guard let controller = daemonController, controller.fastPoll else { return }
+                controller.tick()
+            }
+        }
+        source.resume()
+        fastTimer = source
+    }
+
     var notifier: io_object_t = 0
     var port: IONotificationPortRef?
     rootPort = IORegisterForSystemPower(nil, &port, powerCallback, &notifier)
@@ -454,8 +474,9 @@ func runDaemon() -> Never {
     } else {
         IONotificationPortSetDispatchQueue(port, .main)
     }
-    // Reacting at once matters in the closed-lid mode: unplugging the charger
-    // must restore the sleep within seconds, not after up to 60 s.
+    // Power-source changes (charging, reconnecting) arrive here at once. With
+    // the adapter cut off, plugging or unplugging the charger sends nothing;
+    // the 2 s poll above covers that case in the closed-lid mode.
     if !registerPowerSourceNotification() {
         log.error("no se pudo registrar el aviso de cambio de energía; el ciclo sigue cada 60 s")
     }
@@ -465,7 +486,7 @@ func runDaemon() -> Never {
 
     CFRunLoopRun()
     // `CFRunLoopRun()` only returns if the run loop is stopped: leave the adapter connected.
-    withExtendedLifetime((signalSources, timer)) {}
+    withExtendedLifetime((signalSources, timer, fastTimer)) {}
     controller.stop()
     exit(1)
 }
