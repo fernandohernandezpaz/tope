@@ -102,7 +102,7 @@ Con las dos condiciones:
 
 **Costo:** mientras corta con monitor y cargador, la Mac no se duerme por inactividad (la pantalla sí se apaga).
 
-En cuanto deja de cumplirse alguna condición (se desconecta el monitor o se desenchufa el cargador), restaura el reposo de inmediato (`tapa: reposo restaurado`); con la tapa cerrada, macOS duerme entonces la Mac. Como con el adaptador cortado enchufar o desenchufar el cargador no genera aviso, mientras el modo está activado y el adaptador cortado el daemon revisa cada 2 s, además del ciclo de 60 s. Para comprobar el estado del reposo: `pmset -g | grep SleepDisabled`.
+En cuanto deja de cumplirse alguna condición (se desconecta el monitor o se desenchufa el cargador), restaura el reposo de inmediato (`tapa: reposo restaurado`). Con la tapa cerrada, macOS no la duerme en ese momento: si se desconecta el monitor, se duerme enseguida; si solo se desenchufa el cargador, sigue despierta en el monitor, con batería, hasta que se desconecta el monitor o se duerme por inactividad, como cualquier Mac en uso de escritorio. Como con el adaptador cortado enchufar o desenchufar el cargador no genera aviso, mientras el modo está activado y el adaptador cortado el daemon revisa cada 2 s, además del ciclo de 60 s. Para comprobar el estado del reposo: `pmset -g | grep SleepDisabled`.
 
 Durante una calibración el modo no desactiva el reposo: cerrar la tapa duerme la Mac y pausa la calibración.
 
