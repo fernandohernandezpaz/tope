@@ -28,3 +28,21 @@ import Testing
     #expect(found.map(\.lastPathComponent) == ["battery.plist"])
     #expect(found.first?.path.contains("/ana/") == true)
 }
+
+/// `install` waits for launchd to remove the old daemon before bootstrapping
+/// the new one: the condition is asked until it holds.
+@Test func waitUntilReturnsWhenConditionHolds() {
+    var calls = 0
+    let held = waitUntil(timeout: 5, poll: 0.001) {
+        calls += 1
+        return calls == 3
+    }
+    #expect(held)
+    #expect(calls == 3)
+}
+
+/// If the old daemon never goes away, `install` must stop waiting and fail.
+@Test func waitUntilGivesUpAfterTimeout() {
+    let held = waitUntil(timeout: 0.05, poll: 0.01) { false }
+    #expect(!held)
+}
