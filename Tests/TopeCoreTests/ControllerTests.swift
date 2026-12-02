@@ -319,3 +319,12 @@ let lidOpen = Environment(lidClosed: false, externalDisplay: true, physicalCharg
     r.controller.tick(reason: .sleep)
     #expect(r.smc.writes.isEmpty)
 }
+
+/// With the lid open the Mac may sleep while charging, so the tolerance cut
+/// still applies; it is skipped only with the lid closed, as in milestone 5.
+@Test func sleepWithLidOpenStillCutsByTolerance() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 74)
+    r.environment = lidOpen
+    r.controller.tick(reason: .sleep)
+    #expect(r.smc.keys["CHIE"] == [0x08])
+}

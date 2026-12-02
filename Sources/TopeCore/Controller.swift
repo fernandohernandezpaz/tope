@@ -242,8 +242,10 @@ public final class Controller {
         // While asleep the daemon only acts on the short wakes, so charging can
         // overshoot the ceiling; cutting off from ceiling − `sleepMargin` keeps
         // it within the approved tolerance (ceiling + 10). Not while keeping the
-        // Mac awake, so it is never left asleep and cut off with the lid closed.
-        if reason == .sleep, !keepAwake,
+        // Mac awake with the lid closed, so it is never left asleep and cut off
+        // there; with the lid open the Mac can still sleep while charging.
+        let keepingAwakeLidClosed = keepAwake && environment?.lidClosed == true
+        if reason == .sleep, !keepingAwakeLidClosed,
            shouldCutBeforeSleep(percentage: reading.percentage, config: config, current: wanted) {
             try chie.set(.cutOff)
             logger.info("dormir: cortado a \(reading.percentage)% (tolerancia)")
