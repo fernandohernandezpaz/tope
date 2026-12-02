@@ -40,3 +40,24 @@ public func findBatteryAgents(usersDirectory: URL = URL(fileURLWithPath: "/Users
         return manager.fileExists(atPath: plist.path) ? plist : nil
     }
 }
+
+/// Asks a condition repeatedly until it holds or the time runs out.
+///
+/// `install` uses it after `launchctl bootout`, which returns before launchd
+/// removes the service: bootstrapping the new plist before that fails with
+/// error 37, "Operation already in progress" (seen on 2026-12-01).
+///
+/// - Parameters:
+///   - timeout: seconds to keep asking.
+///   - poll: seconds between two questions.
+///   - condition: what to wait for.
+/// - Returns: `true` as soon as the condition holds; `false` on timeout.
+public func waitUntil(timeout: TimeInterval, poll: TimeInterval = 0.1,
+                      _ condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() {
+        guard Date() < deadline else { return false }
+        Thread.sleep(forTimeInterval: poll)
+    }
+    return true
+}

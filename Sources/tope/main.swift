@@ -173,6 +173,12 @@ func install() {
     do {
         if daemonLoaded() {
             run("/bin/launchctl", ["bootout", "system/\(Paths.label)"])
+            // `bootout` returns before launchd removes the service; the
+            // `bootstrap` below fails until it is gone.
+            guard waitUntil(timeout: 10, { !daemonLoaded() }) else {
+                printError("tope: el daemon anterior no terminó de detenerse; vuelve a ejecutar install")
+                exit(1)
+            }
             print("Daemon anterior detenido")
         }
 
