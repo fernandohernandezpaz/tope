@@ -206,7 +206,7 @@ let open = Environment(lidClosed: false, externalDisplay: true, physicalCharger:
 - [ ] **Paso 1:** `swift build -c release && sudo .build/release/tope install` (el usuario). Esperado: `tope status` muestra `Tapa cerrada: desactivada`.
 - [ ] **Paso 2: modo apagado.** Con el adaptador cortado, monitor y cargador, `pmset -g | grep SleepDisabled` da `0` durante un minuto, y cerrar la tapa duerme la Mac (`pmset -g log`: «Clamshell Sleep»). El log de `tope` no tiene líneas `tapa:`.
 - [ ] **Paso 3: modo activado.** `sudo tope tapa activar`. Con la tapa abierta y el adaptador cortado, en unos 4 s el log muestra `tapa: reposo desactivado` y `SleepDisabled 1`. Cerrar la tapa: el monitor sigue encendido.
-- [ ] **Paso 4:** con la tapa cerrada, desenchufar. Esperado: `tapa: reposo restaurado` en ≤ 3 s y la Mac se duerme.
+- [ ] **Paso 4:** con la tapa cerrada, desenchufar. Esperado: `tapa: reposo restaurado` en ≤ 3 s y `SleepDisabled 0`. La Mac sigue despierta en el monitor (ver el hecho 5 del diseño, corregido el 2026-12-02); al desconectar el monitor se duerme («Clamshell Sleep» en `pmset -g log`).
 - [ ] **Paso 5:** volver a enchufar con la tapa cerrada (sin acciones del daemon) y abrir la tapa. Esperado: en unos 4 s, `tapa: reposo desactivado` otra vez. Desconectar el monitor: `tapa: reposo restaurado`.
 - [ ] **Paso 6:** en los enchufes de los pasos 4 y 5, el log no tiene `notApplied`.
 - [ ] **Paso 7:** `sudo tope tapa desactivar`. Esperado: `SleepDisabled 0` y `Tapa cerrada: desactivada`. Quedan `CHIE` en manos del ciclo normal y `SleepDisabled 0`.
