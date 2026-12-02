@@ -1,8 +1,9 @@
-// Closed-lid mode: keeps the Mac awake while the adapter is cut off with the lid closed.
+// Optional closed-lid mode: keeps the Mac awake with the lid closed while the adapter
+// is cut off, by disabling the system sleep before the lid is closed.
 
 import Foundation
 
-/// Signals that decide the closed-lid mode.
+/// Signals that decide whether the closed-lid mode keeps the Mac awake.
 public struct Environment: Equatable, Sendable {
     /// The lid is closed (`AppleClamshellState`).
     public let lidClosed: Bool
@@ -18,13 +19,16 @@ public struct Environment: Equatable, Sendable {
         self.physicalCharger = physicalCharger
     }
 
-    /// Whether the closed-lid mode applies: lid closed, external display and charger plugged in.
+    /// Whether the Mac must stay awake while cut off: external display and charger plugged in.
     ///
-    /// With the lid closed, cutting off the adapter makes macOS think the Mac
-    /// runs on battery and sleep it. Verified on 2026-11-30 on macOS 26.7.3
-    /// (M4 Pro): "Entering Sleep state due to 'Clamshell Sleep' … Using Batt".
-    public var closedLidMode: Bool {
-        lidClosed && externalDisplay && physicalCharger
+    /// The lid does not count: the sleep must already be disabled when the lid
+    /// closes. Closing it with the adapter cut off makes the kernel decide
+    /// "Clamshell Sleep" at that very instant, before the daemon hears about it;
+    /// with `disablesleep 1` already set it only logs "System sleep prevented by
+    /// kPMUserDisabledAllSleep" and the display stays on. Verified on 2026-12-01
+    /// on macOS 26.7.3 (M4 Pro).
+    public var keepAwake: Bool {
+        externalDisplay && physicalCharger
     }
 }
 

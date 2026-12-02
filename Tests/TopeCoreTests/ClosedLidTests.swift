@@ -4,11 +4,11 @@ import Foundation
 import Testing
 @testable import TopeCore
 
-@Test func closedLidModeRequiresAllThreeSignals() {
-    #expect(Environment(lidClosed: true, externalDisplay: true, physicalCharger: true).closedLidMode)
-    #expect(!Environment(lidClosed: false, externalDisplay: true, physicalCharger: true).closedLidMode)
-    #expect(!Environment(lidClosed: true, externalDisplay: false, physicalCharger: true).closedLidMode)
-    #expect(!Environment(lidClosed: true, externalDisplay: true, physicalCharger: false).closedLidMode)
+@Test func keepAwakeRequiresDisplayAndCharger() {
+    #expect(Environment(lidClosed: true, externalDisplay: true, physicalCharger: true).keepAwake)
+    #expect(Environment(lidClosed: false, externalDisplay: true, physicalCharger: true).keepAwake)
+    #expect(!Environment(lidClosed: true, externalDisplay: false, physicalCharger: true).keepAwake)
+    #expect(!Environment(lidClosed: false, externalDisplay: true, physicalCharger: false).keepAwake)
 }
 
 /// Waiting for `pmset` must not run the run loop: in the daemon, a power-source

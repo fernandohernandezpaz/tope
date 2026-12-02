@@ -174,18 +174,28 @@ final class ClosedLidRig {
     let battery: FakeBattery
     let logger = FakeLogger()
     var environment = Environment(lidClosed: true, externalDisplay: true, physicalCharger: true)
+    /// Times the controller read the environment.
+    var environmentReads = 0
     var controller: Controller!
 
-    init(chie: UInt8, percentage: Int) {
+    init(chie: UInt8, percentage: Int, enabled: Bool = true, calibration: CalibrationState? = nil) {
         smc = FakeSMC(keys: ["CHIE": [chie]])
         battery = FakeBattery(percentage: percentage)
         controller = Controller(
             config: .default, chie: CHIEControl(smc: smc), battery: battery,
             native: FakeNativeLimit(), logger: logger,
-            environment: { [unowned self] in self.environment },
+            calibration: calibration,
+            closedLidEnabled: enabled,
+            environment: { [unowned self] in
+                self.environmentReads += 1
+                return self.environment
+            },
             sleep: FakeSleep(smc: smc))
     }
 }
+
+/// Lid open, external display and charger: the signals that keep the Mac awake.
+let lidOpen = Environment(lidClosed: false, externalDisplay: true, physicalCharger: true)
 
 @Test func cutWithLidClosedDisablesSleepFirst() {
     let r = ClosedLidRig(chie: 0x00, percentage: 80)
@@ -207,11 +217,92 @@ final class ClosedLidRig {
     #expect(r.smc.events == ["disable", "CHIE=08", "restore"])
 }
 
-@Test func enteringWithAdapterCutReconnectsFirst() {
+/// Closing the lid with the adapter already cut off: the kernel already decided
+/// to sleep, so waking it in DarkWake would leave the display black.
+@Test func lidClosedWithAdapterCutLetsItSleep() {
     let r = ClosedLidRig(chie: 0x08, percentage: 85)
     r.controller.tick()
-    #expect(r.smc.events == ["CHIE=00", "restore", "disable", "CHIE=08"])
-    #expect(r.logger.infos.contains("tapa cerrada: se reconecta"))
+    r.controller.tick()
+    #expect(r.smc.events == [])
+}
+
+@Test func cutWithLidOpenDisablesSleepFirst() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 80)
+    r.environment = lidOpen
+    r.controller.tick()
+    #expect(r.smc.events == ["disable", "CHIE=08"])
+}
+
+@Test func adapterCutWithLidOpenDisablesAfterTwoReads() {
+    let r = ClosedLidRig(chie: 0x08, percentage: 85)
+    r.environment = lidOpen
+    r.controller.tick()
+    #expect(r.smc.events == [])
+    r.controller.tick()
+    #expect(r.smc.events == ["disable"])
+    #expect(r.logger.infos.contains("tapa: reposo desactivado"))
+}
+
+/// The charger signal disappears for about 600 ms while plugging it in.
+@Test func chargerGapResetsTheCount() {
+    let r = ClosedLidRig(chie: 0x08, percentage: 85)
+    r.environment = lidOpen
+    r.controller.tick()
+    r.environment = Environment(lidClosed: false, externalDisplay: true, physicalCharger: false)
+    r.controller.tick()
+    r.environment = lidOpen
+    r.controller.tick()
+    #expect(r.smc.events == [])
+}
+
+/// With the mode off, `tope` never touches the sleep in the cycle.
+@Test func disabledModeNeverTouchesSleep() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 80, enabled: false)
+    r.controller.tick()
+    #expect(r.smc.events == ["CHIE=08"])
+    #expect(r.environmentReads == 0)
+}
+
+@Test func fastPollOnlyWhileEnabledAndCut() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 78)
+    r.controller.tick()
+    #expect(!r.controller.fastPoll)
+    r.battery.percentage = 80
+    r.controller.tick()
+    #expect(r.controller.fastPoll)
+
+    let off = ClosedLidRig(chie: 0x00, percentage: 80, enabled: false)
+    off.controller.tick()
+    #expect(!off.controller.fastPoll)
+}
+
+/// Review focus 1: unplugging at 10% or less with the sleep disabled still restores it.
+@Test func hardFloorStillRestoresSleep() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 80)
+    r.environment = lidOpen
+    r.controller.tick()
+    r.battery.percentage = 10
+    r.environment = Environment(lidClosed: false, externalDisplay: true, physicalCharger: false)
+    r.controller.tick()
+    #expect(r.smc.events.contains("restore"))
+    #expect(r.smc.keys["CHIE"] == [0x00])
+}
+
+/// Review focus 4: a previous daemon may have left `SleepDisabled 1` behind.
+@Test func startRestoresSleepWhenDisabled() {
+    let r = ClosedLidRig(chie: 0x08, percentage: 80, enabled: false)
+    r.controller.start()
+    #expect(Array(r.smc.events.prefix(2)) == ["CHIE=00", "restore"])
+}
+
+/// Review focus 5: the calibration never disables the sleep.
+@Test func calibrationDoesNotDisableSleep() {
+    let r = ClosedLidRig(chie: 0x08, percentage: 60,
+                         calibration: CalibrationState(phase: .discharge, since: t0))
+    r.environment = lidOpen
+    r.controller.tick()
+    r.controller.tick()
+    #expect(!r.smc.events.contains("disable"))
 }
 
 @Test func startAndStopRestoreSleep() {

@@ -43,6 +43,13 @@ public final class Controller {
     public private(set) var method: Method = .chie
     /// Calibration in progress, or `nil` in the normal cycle.
     public private(set) var calibration: CalibrationState?
+    /// Whether the daemon must also run the cycle every 2 s.
+    ///
+    /// `true` while the closed-lid mode is enabled and the adapter is cut off
+    /// or the sleep is disabled: in that state neither unplugging nor plugging
+    /// in the charger sends a power-source notification, so only polling
+    /// notices them.
+    public private(set) var fastPoll = false
 
     private let config: Config
     private let chie: CHIEControl
@@ -54,8 +61,12 @@ public final class Controller {
     private let now: () -> Date
     private let environment: () -> Environment
     private let sleep: SleepControl?
+    /// Whether the optional closed-lid mode is enabled (`tope tapa activar`).
+    private let closedLidEnabled: Bool
     /// Whether this controller disabled the system sleep and has not restored it yet.
     private var sleepDisabled = false
+    /// Consecutive cycles in which `Environment.keepAwake` held; any other reading resets it.
+    private var keepAwakeReads = 0
 
     /// Creates the controller.
     ///
@@ -66,15 +77,19 @@ public final class Controller {
     ///   - native: Apple's native limit.
     ///   - logger: destination of the log messages.
     ///   - calibration: calibration to resume, or `nil`.
+    ///   - closedLidEnabled: whether the optional closed-lid mode is enabled. With
+    ///     `false` the cycle never reads `environment` nor touches the sleep;
+    ///     start and stop still restore it.
     ///   - saveCalibration: persists each phase change; receives `nil` when it ends.
     ///   - blockSleep: keeps the Mac awake on inactivity (`true`) or lets it sleep (`false`).
     ///   - now: clock, injectable for tests.
-    ///   - environment: reads the closed-lid signals; by default the mode is off.
+    ///   - environment: reads the closed-lid signals.
     ///   - sleep: disables and restores the system sleep; `nil` turns the
     ///     closed-lid mode off.
     public init(config: Config, chie: CHIEControl, battery: BatterySource,
                 native: NativeLimitAccess, logger: Logger,
                 calibration: CalibrationState? = nil,
+                closedLidEnabled: Bool = false,
                 saveCalibration: @escaping (CalibrationState?) -> Void = { _ in },
                 blockSleep: @escaping (Bool) -> Void = { _ in },
                 now: @escaping () -> Date = Date.init,
@@ -93,6 +108,7 @@ public final class Controller {
         self.now = now
         self.environment = environment
         self.sleep = sleep
+        self.closedLidEnabled = closedLidEnabled
     }
 
     /// Starts the daemon: leaves the adapter connected before anything else.
@@ -149,6 +165,7 @@ public final class Controller {
     ///   that the short wakes reach the daemon.
     public func tick(reason: TickReason? = nil) {
         if let reason { logState(reason) }
+        defer { updateFastPoll() }
         // With the native limit, macOS stops charging by itself.
         guard method == .chie else { return }
         do {
@@ -157,6 +174,13 @@ public final class Controller {
             logger.error("ciclo: \(error)")
             connect(reason: "ciclo tras error")
         }
+    }
+
+    /// Recomputes `fastPoll` from the adapter state left by the cycle.
+    private func updateFastPoll() {
+        guard closedLidEnabled else { return }
+        // A failed read counts as cut off: polling more often is the safe side.
+        fastPoll = sleepDisabled || (try? chie.read()) != .connected
     }
 
     /// Logs a line such as `despertar: 78%, conectado`.
@@ -170,11 +194,22 @@ public final class Controller {
         }
     }
 
-    /// Applies the hysteresis with the current percentage and `CHIE` state and,
-    /// before sleeping, the tolerance rule.
+    /// Applies the hysteresis with the current percentage and `CHIE` state, the
+    /// closed-lid rules if the mode is enabled and, before sleeping, the tolerance rule.
     private func runCycle(reason: TickReason?) throws {
         let reading = try battery.read()
-        var current = try chie.read()
+        let current = try chie.read()
+        // With the mode off the environment is never read, so the cycle never
+        // runs `pmset`.
+        let environment = closedLidEnabled && sleep != nil ? self.environment() : nil
+        let keepAwake = environment?.keepAwake ?? false
+        keepAwakeReads = keepAwake ? keepAwakeReads + 1 : 0
+        // The sleep must never stay disabled once the conditions fail (the Mac
+        // in a backpack). It goes before the hard floor, which returns early.
+        if !keepAwake && sleepDisabled {
+            try restoreSleep()
+            logger.info("tapa: reposo restaurado")
+        }
         // Hard floor: at 10% or less the adapter is always reconnected, in any
         // mode, calibration included.
         if reading.percentage <= hardFloor {
@@ -184,51 +219,49 @@ public final class Controller {
             }
             return
         }
-        let closedLid = sleep != nil && environment().closedLidMode
-        // Out of the closed-lid mode the sleep must never stay disabled.
-        if !closedLid && sleepDisabled {
-            try restoreSleep()
-            logger.info("tapa: reposo restaurado")
-        }
-        // The calibration ignores the closed-lid rules: closing the lid sleeps
-        // the Mac and pauses it, as the design says.
+        // The calibration ignores the closed-lid rules and never disables the
+        // sleep: closing the lid sleeps the Mac and pauses it, as the design says.
         if try runCalibration(percentage: reading.percentage, current: current) { return }
 
-        // Entering the mode with the adapter already cut off and the sleep
-        // still enabled: reconnect first, then let the cycle decide.
-        if closedLid && current == .cutOff && !sleepDisabled {
-            try setAdapter(.connected, closedLid: true)
-            logger.info("tapa cerrada: se reconecta")
-            current = .connected
-        }
         let wanted = decide(percentage: reading.percentage, config: config, current: current)
         if wanted != current {
-            try setAdapter(wanted, closedLid: closedLid)
+            try setAdapter(wanted, keepAwake: keepAwake)
             logger.info("\(wanted == .cutOff ? "cortado" : "conectado") a \(reading.percentage)%")
+        } else if wanted == .cutOff, keepAwake, !sleepDisabled, let environment,
+                  !environment.lidClosed, keepAwakeReads >= 2 {
+            // Already cut off with display and charger: disable the sleep now,
+            // with the lid open, so closing it later never comes too late. Two
+            // readings in a row, because the charger signal drops for about
+            // 600 ms while plugging it in. With the lid closed nothing is done:
+            // the kernel is already sleeping the Mac, and waking it in DarkWake
+            // would leave the display black.
+            try sleep?.disable()
+            sleepDisabled = true
+            logger.info("tapa: reposo desactivado")
         }
         // While asleep the daemon only acts on the short wakes, so charging can
         // overshoot the ceiling; cutting off from ceiling − `sleepMargin` keeps
-        // it within the approved tolerance (ceiling + 10). Not in the closed-lid
-        // mode, so the Mac is never left asleep and cut off with the lid closed.
-        if reason == .sleep, !closedLid,
+        // it within the approved tolerance (ceiling + 10). Not while keeping the
+        // Mac awake, so it is never left asleep and cut off with the lid closed.
+        if reason == .sleep, !keepAwake,
            shouldCutBeforeSleep(percentage: reading.percentage, config: config, current: wanted) {
             try chie.set(.cutOff)
             logger.info("dormir: cortado a \(reading.percentage)% (tolerancia)")
         }
     }
 
-    /// Sets the adapter, wrapping it with the sleep control in the closed-lid mode.
+    /// Sets the adapter, wrapping it with the sleep control while keeping the Mac awake.
     ///
-    /// - Important: In the closed-lid mode the sleep is disabled **before**
+    /// - Important: While keeping the Mac awake the sleep is disabled **before**
     ///   cutting off (if disabling fails, the cut never happens) and restored
     ///   **after** reconnecting.
-    private func setAdapter(_ state: AdapterState, closedLid: Bool) throws {
-        if state == .cutOff && closedLid {
+    private func setAdapter(_ state: AdapterState, keepAwake: Bool) throws {
+        if state == .cutOff && keepAwake && !sleepDisabled {
             try sleep?.disable()
             sleepDisabled = true
         }
         try chie.set(state)
-        if state == .connected && (closedLid || sleepDisabled) {
+        if state == .connected && (keepAwake || sleepDisabled) {
             try restoreSleep()
         }
     }
