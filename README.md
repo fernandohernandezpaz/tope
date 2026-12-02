@@ -30,12 +30,13 @@ sudo .build/release/tope install
 | `sudo tope rescate` | Emergencia: deja el adaptador conectado (`CHIE = 00`) y el reposo del sistema activo (`SleepDisabled = 0`). |
 | `sudo tope calibrar` | Inicia una calibración (ver más abajo). Requiere el daemon instalado. |
 | `sudo tope calibrar cancelar` | Cancela la calibración en curso y vuelve al ciclo normal. |
+| `sudo tope tapa activar\|desactivar` | Activa o desactiva el modo de tapa cerrada (ver más abajo) y reinicia el daemon. Desactivado por defecto. |
 | `sudo tope diagnostico [segundos]` | Corta el adaptador, comprueba que la Mac pasa a batería y lo reconecta. Mantiene el corte los segundos pedidos (de 0 a 120). Se niega a correr con el daemon cargado. |
 | `sudo tope uninstall` | Quita el daemon y el binario, y deja el adaptador conectado y el reposo activo. Conserva la configuración y los logs. |
 | `tope ayuda` | Lista los comandos. |
 
 Archivos:
-- Configuración: `/Library/Application Support/tope/config.json` (`{"piso":75,"tope":80}`).
+- Configuración: `/Library/Application Support/tope/config.json` (`{"piso":75,"tapaCerrada":false,"tope":80}`). Un archivo sin `tapaCerrada` se lee con el modo de tapa cerrada desactivado.
 - Log: `/Library/Logs/tope.log` (rota a `tope.log.1` al pasar de 1 MB). Los errores de launchd van a `/Library/Logs/tope.stderr.log`.
 
 ## Seguridad: la Mac nunca debe quedarse sin cargar
@@ -70,27 +71,40 @@ Dormida, `tope` no corre: solo actúa en los despertares breves que hace macOS, 
 
 ## Tapa cerrada con monitor externo
 
-Con la tapa cerrada y un monitor externo, macOS duerme la Mac en cuanto `tope` corta el adaptador, porque cree que funciona con batería. Se comprobó en esta Mac el 2026-11-30.
+Por defecto, `tope` no toca el reposo del sistema:
 
-Para evitarlo, `tope` tiene un **modo de tapa cerrada**, que solo se activa si se cumplen las tres condiciones a la vez:
+- **Con el adaptador cortado**, cerrar la tapa duerme la Mac, haya monitor externo o no: para macOS funciona con batería. Se comprobó en esta Mac el 2026-11-30 y el 2026-12-01.
+- **Si todavía carga** al cerrar la tapa y hay un monitor conectado, macOS la deja despierta en el monitor hasta que llega al tope. Entonces `tope` corta el adaptador y la Mac se duerme.
+
+### Modo de tapa cerrada (opcional)
+
+Para usar la Mac con la tapa cerrada en un monitor externo mientras el adaptador está cortado:
+
+```bash
+sudo tope tapa activar      # sudo tope tapa desactivar para volver al comportamiento normal
+```
+
+Activado, `tope` mantiene la Mac despierta cuando se cumplen **dos** condiciones, con la tapa abierta o cerrada:
 
 | Condición | Cómo se lee |
 |---|---|
-| La tapa está cerrada | `AppleClamshellState` de `IOPMrootDomain` |
 | Hay un monitor externo | algún `IOMobileFramebufferShim` con `external = Yes` y `DisplayWidth` mayor que 0 |
 | El cargador está enchufado | `AdapterDetails` de `AppleSmartBattery` con `Watts` mayor que 0, que sigue presente con el adaptador cortado y desaparece al desenchufar |
 
-Si alguna señal no se puede leer, cuenta como falsa: ante la duda, el modo no se activa.
+Si alguna señal no se puede leer, cuenta como falsa: ante la duda, no se mantiene despierta.
 
-En ese modo:
-- Antes de cortar, desactiva el reposo del sistema (`pmset -a disablesleep 1`); si no lo logra, no corta. Así la Mac sigue despierta con el monitor mientras el adaptador está cortado.
+Con las dos condiciones:
+- Antes de cortar, desactiva el reposo del sistema (`pmset -a disablesleep 1`); si no lo logra, no corta.
+- Si el adaptador ya está cortado y la tapa abierta, desactiva el reposo tras dos lecturas seguidas (unos 4 s; en el log: `tapa: reposo desactivado`). Tiene que estar desactivado **antes** de cerrar la tapa: si se cierra con el reposo activo, macOS decide dormirla en ese mismo instante.
+- Si la tapa se cerró antes de cumplirse las condiciones, la Mac se duerme y `tope` no la despierta.
 - Después de reconectar, restaura el reposo (`pmset -a disablesleep 0`).
-- Si la tapa se cierra con el adaptador ya cortado, primero lo reconecta (en el log: `tapa cerrada: se reconecta`) y después decide. Si macOS llega a dormirla antes, al despertarla con el teclado ya se queda despierta.
 - Antes de dormir no corta por tolerancia, para no dejarla dormida y cortada.
 
-En cuanto deja de cumplirse alguna condición (se abre la tapa, se desconecta el monitor o se desenchufa el cargador), restaura el reposo de inmediato: el daemon reacciona a los cambios de la fuente de energía y de la tapa, sin esperar al ciclo de 60 s. Para comprobar el estado del reposo: `pmset -g | grep SleepDisabled`.
+**Costo:** mientras corta con monitor y cargador, la Mac no se duerme por inactividad (la pantalla sí se apaga).
 
-Durante una calibración no se aplica este modo: cerrar la tapa duerme la Mac y pausa la calibración.
+En cuanto deja de cumplirse alguna condición (se desconecta el monitor o se desenchufa el cargador), restaura el reposo de inmediato (`tapa: reposo restaurado`); con la tapa cerrada, macOS duerme entonces la Mac. Como con el adaptador cortado enchufar o desenchufar el cargador no genera aviso, mientras el modo está activado y el adaptador cortado el daemon revisa cada 2 s, además del ciclo de 60 s. Para comprobar el estado del reposo: `pmset -g | grep SleepDisabled`.
+
+Durante una calibración el modo no desactiva el reposo: cerrar la tapa duerme la Mac y pausa la calibración.
 
 ## Desinstalar
 
