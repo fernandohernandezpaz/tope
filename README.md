@@ -96,7 +96,7 @@ Si alguna señal no se puede leer, cuenta como falsa: ante la duda, no se mantie
 Con las dos condiciones:
 - Antes de cortar, desactiva el reposo del sistema (`pmset -a disablesleep 1`); si no lo logra, no corta.
 - Si el adaptador ya está cortado y la tapa abierta, desactiva el reposo tras dos lecturas seguidas (unos 4 s; en el log: `tapa: reposo desactivado`). Tiene que estar desactivado **antes** de cerrar la tapa: si se cierra con el reposo activo, macOS decide dormirla en ese mismo instante.
-- Si la tapa se cerró antes de cumplirse las condiciones, la Mac se duerme y `tope` no la despierta.
+- Si la tapa se cerró antes de cumplirse las condiciones, la Mac se duerme y `tope` no la despierta. Esto incluye conectar el monitor o el cargador con la tapa ya cerrada. Como con el adaptador cortado para macOS funciona con batería, el teclado externo no la despierta: hay que abrir la tapa.
 - Después de reconectar, restaura el reposo (`pmset -a disablesleep 0`).
 - Con la tapa cerrada, antes de dormir no corta por tolerancia, para no dejarla dormida y cortada.
 
