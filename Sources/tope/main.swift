@@ -97,6 +97,7 @@ func printStatus() {
     print("Método: \(method == .native ? "nativo" : "chie")")
     print("Tope: \(config.ceiling)%, piso: \(config.floor)%"
           + (problem == nil ? "" : " (valores por defecto: no hay un config.json válido)"))
+    print("Tapa cerrada: \(config.closedLid ? "activada" : "desactivada")")
     print("Daemon: \(daemonLoaded() ? "cargado" : "no cargado")")
     if let calibration = CalibrationState.load(from: Paths.calibration) {
         let time = calibration.since.formatted(date: .abbreviated, time: .shortened)
@@ -111,6 +112,24 @@ func saveLimits(ceiling: Int, floor: Int?) {
             .updatingLimits(ceiling: ceiling, floor: floor)
         try config.save(to: Paths.config)
         print("Guardado: tope \(config.ceiling)%, piso \(config.floor)%")
+        if daemonLoaded() {
+            restartDaemon()
+            print("Daemon reiniciado con la configuración nueva")
+        }
+    } catch {
+        printError("tope: no se pudo guardar la configuración: \(error)")
+        exit(1)
+    }
+}
+
+/// Enables or disables the closed-lid mode, keeping the limits, and restarts
+/// the daemon if it is loaded.
+func saveClosedLid(_ enabled: Bool) {
+    do {
+        var config = Config.load(from: Paths.config).config
+        config.closedLid = enabled
+        try config.save(to: Paths.config)
+        print("Tapa cerrada: \(enabled ? "activada" : "desactivada")")
         if daemonLoaded() {
             restartDaemon()
             print("Daemon reiniciado con la configuración nueva")
@@ -136,6 +155,9 @@ func printHelp() {
                                     y el reposo del sistema activo
       sudo tope calibrar            calibra: 15% → 100% → una hora en 100% → ciclo normal
       sudo tope calibrar cancelar   cancela la calibración en curso
+      sudo tope tapa activar|desactivar
+                                    mantiene la Mac despierta con la tapa cerrada
+                                    y un monitor (desactivado por defecto)
       sudo tope diagnostico [s]     corta y reconecta el adaptador para probarlo;
                                     mantiene el corte s segundos (0–120)
       tope daemon                   bucle de control (lo lanza launchd)
@@ -385,6 +407,7 @@ func runDaemon() -> Never {
         config: config, chie: CHIEControl(smc: smc), battery: IOPSBattery(),
         native: PowerUILimit(), logger: log,
         calibration: CalibrationState.load(from: Paths.calibration),
+        closedLidEnabled: config.closedLid,
         saveCalibration: { state in
             guard let state else {
                 CalibrationState.delete(at: Paths.calibration)
@@ -490,6 +513,9 @@ case .calibrate:
 
 case .cancelCalibration:
     cancelCalibration()
+
+case .closedLid(let enabled):
+    saveClosedLid(enabled)
 
 case .diagnostic(let seconds):
     // The daemon and the diagnostic must not write `CHIE` at the same time.

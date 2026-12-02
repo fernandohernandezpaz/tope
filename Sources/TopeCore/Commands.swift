@@ -27,6 +27,8 @@ public enum Command: Equatable {
     case calibrate
     /// Cancels the calibration in progress (`calibrar cancelar`).
     case cancelCalibration
+    /// Enables or disables the optional closed-lid mode (`tapa activar|desactivar`).
+    case closedLid(enabled: Bool)
 
     /// Whether the subcommand writes to the system and therefore requires root.
     ///
@@ -92,6 +94,7 @@ public func parseCommand(_ args: [String]) throws -> Command {
     case "rescate": return try noArguments(.rescue)
     case "ayuda": return try noArguments(.help)
     case "calibrar": return try parseCalibrate(rest)
+    case "tapa": return try parseClosedLid(rest)
     case "set": return try parseSet(rest)
     case "diagnostico": return try parseDiagnostic(rest)
     default: throw CommandError.unknown(name)
@@ -129,6 +132,15 @@ private func parseCalibrate(_ rest: [String]) throws -> Command {
     case []: return .calibrate
     case ["cancelar"]: return .cancelCalibration
     default: throw CommandError.arguments("uso: tope calibrar [cancelar]")
+    }
+}
+
+/// Parses `tapa activar` and `tapa desactivar`.
+private func parseClosedLid(_ rest: [String]) throws -> Command {
+    switch rest {
+    case ["activar"]: return .closedLid(enabled: true)
+    case ["desactivar"]: return .closedLid(enabled: false)
+    default: throw CommandError.arguments("uso: tope tapa activar|desactivar")
     }
 }
 
