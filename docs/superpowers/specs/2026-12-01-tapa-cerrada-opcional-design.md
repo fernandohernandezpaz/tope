@@ -31,8 +31,18 @@ está, falla en dos casos, y que hay un error de lectura de `CHIE` que afecta a 
    un minuto.
 4. **Parpadeo.** Al enchufar, `AdapterDetails` pasa por `Watts = 3`, luego 100, desaparece
    unos 600 ms y vuelve a 100. El modo se apaga y se enciende con esa señal.
-5. Restaurar el reposo con la tapa cerrada y en batería hace que el kernel duerma la Mac
-   enseguida («sleep reason Clamshell Sleep» a las 19:32:21).
+5. A las 19:32:21 el kernel durmió la Mac con la tapa cerrada («sleep reason Clamshell
+   Sleep»), en el mismo segundo en que el daemon escribió `CHIE = 00` y la fuente pasó de
+   `AC` a `Batt`.
+
+   **Corrección (2026-12-02):** ese reposo lo provocó el cambio de fuente, no la
+   restauración del reposo. La prueba en hardware de la Tarea 6 lo mostró: con la tapa
+   cerrada, el monitor conectado y el adaptador cortado, desenchufar el cargador no cambia
+   la fuente (macOS ya estaba en batería). El daemon restauró el reposo en unos segundos
+   (`SleepDisabled 0`, `AppleClamshellCausesSleep = Yes`), pero el kernel no durmió la Mac.
+   La durmió en cuanto se desconectó el monitor («Clamshell Sleep» a las 08:57:57). El
+   kernel solo decide el reposo por la tapa ante un evento (cierre de la tapa, cambio de
+   fuente o de pantallas), no cuando el reposo vuelve a estar permitido.
 
 ## Objetivos
 
@@ -107,12 +117,14 @@ haya dejado un daemon anterior con el modo activado (por ejemplo, tras un `kill 
   debe cumplirse en dos lecturas seguidas, para no seguir los huecos de 600 ms del
   cargador. **Para salir** basta una lectura: restaurar el reposo es la dirección segura.
 - **Salida:** si la condición deja de cumplirse con el reposo desactivado, se restaura de
-  inmediato (log `tapa: reposo restaurado`), aunque la tapa esté cerrada; el kernel duerme
-  entonces la Mac.
+  inmediato (log `tapa: reposo restaurado`), aunque la tapa esté cerrada. El kernel no
+  duerme la Mac por eso (ver el hecho 5): con la tapa cerrada se duerme al desconectar el
+  monitor o por inactividad. Decisión del usuario (2026-12-02): se acepta así, sin forzar el
+  reposo con `pmset sleepnow`.
 - **Revisión rápida (fallo D):** mientras el modo está activado y el adaptador cortado, el
   daemon ejecuta el ciclo cada 2 s además del de 60 s, porque ni desenchufar ni enchufar el
-  cargador generan aviso en ese estado. Así, desenchufar y cerrar la tapa deja la Mac
-  despierta como mucho unos 2 s, y entrar en el modo tras conectar monitor o cargador
+  cargador generan aviso en ese estado. Así, al desenchufar, el reposo queda desactivado
+  como mucho unos 2 s, y entrar en el modo tras conectar monitor o cargador
   tarda unos 4 s (dos lecturas). Con el modo apagado no hay revisión rápida.
 - Calibración, arranque, detención, error, `rescate` y `uninstall`: sin cambios respecto
   al Hito 5.
