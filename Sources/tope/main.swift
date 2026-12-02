@@ -104,10 +104,11 @@ func printStatus() {
     }
 }
 
-/// Saves the limits and restarts the daemon if it is loaded.
+/// Saves the limits, keeping the closed-lid option, and restarts the daemon if it is loaded.
 func saveLimits(ceiling: Int, floor: Int?) {
     do {
-        let config = try Config.make(ceiling: ceiling, floor: floor)
+        let config = try Config.load(from: Paths.config).config
+            .updatingLimits(ceiling: ceiling, floor: floor)
         try config.save(to: Paths.config)
         print("Guardado: tope \(config.ceiling)%, piso \(config.floor)%")
         if daemonLoaded() {
