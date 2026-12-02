@@ -98,7 +98,7 @@ Con las dos condiciones:
 - Si el adaptador ya está cortado y la tapa abierta, desactiva el reposo tras dos lecturas seguidas (unos 4 s; en el log: `tapa: reposo desactivado`). Tiene que estar desactivado **antes** de cerrar la tapa: si se cierra con el reposo activo, macOS decide dormirla en ese mismo instante.
 - Si la tapa se cerró antes de cumplirse las condiciones, la Mac se duerme y `tope` no la despierta.
 - Después de reconectar, restaura el reposo (`pmset -a disablesleep 0`).
-- Antes de dormir no corta por tolerancia, para no dejarla dormida y cortada.
+- Con la tapa cerrada, antes de dormir no corta por tolerancia, para no dejarla dormida y cortada.
 
 **Costo:** mientras corta con monitor y cargador, la Mac no se duerme por inactividad (la pantalla sí se apaga).
 
