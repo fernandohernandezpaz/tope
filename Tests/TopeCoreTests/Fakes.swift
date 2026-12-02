@@ -13,13 +13,16 @@ final class FakeSMC: SMCAccess {
     var ignoreWrites = false
     /// If not `nil`, `write` throws this error without recording anything.
     var writeError: Error?
+    /// Bits OR-ed into the first byte of every `CHIE` read, like the bits the SMC sets by itself.
+    var extraReadBits: UInt8 = 0
 
     init(keys: [String: [UInt8]] = ["CHIE": [0x00]]) {
         self.keys = keys
     }
 
     func read(_ key: String) throws -> [UInt8] {
-        guard let value = keys[key] else { throw SMCError.keyNotFound(key) }
+        guard var value = keys[key] else { throw SMCError.keyNotFound(key) }
+        if key == "CHIE", !value.isEmpty { value[0] |= extraReadBits }
         return value
     }
 

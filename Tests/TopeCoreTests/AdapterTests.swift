@@ -34,3 +34,23 @@ import Testing
         try CHIEControl(smc: FakeSMC(keys: ["CHIE": []])).read()
     }
 }
+
+@Test func readUsesOnlyTheCutOffBit() throws {
+    #expect(try CHIEControl(smc: FakeSMC(keys: ["CHIE": [0x10]])).read() == .connected)
+    #expect(try CHIEControl(smc: FakeSMC(keys: ["CHIE": [0x18]])).read() == .cutOff)
+}
+
+/// The SMC turns on bit `0x10` by itself shortly after the charger is plugged in.
+@Test func setConnectedAcceptsExtraBits() throws {
+    let smc = FakeSMC(keys: ["CHIE": [0x08]])
+    smc.extraReadBits = 0x10
+    try CHIEControl(smc: smc).set(.connected)
+}
+
+@Test func setCutOffWithoutCutBitThrows() {
+    let smc = FakeSMC(keys: ["CHIE": [0x10]])
+    smc.ignoreWrites = true
+    #expect(throws: CHIEControlError.notApplied(requested: .cutOff, read: [0x10])) {
+        try CHIEControl(smc: smc).set(.cutOff)
+    }
+}
