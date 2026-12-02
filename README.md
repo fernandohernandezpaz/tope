@@ -69,7 +69,9 @@ Dormida, `tope` no corre: solo actúa en los despertares breves que hace macOS, 
 
 ## Tapa cerrada con monitor externo
 
-Con la tapa cerrada y un monitor externo, macOS duerme la Mac en cuanto `tope` corta el adaptador, porque cree que funciona con batería. Se comprobó en esta Mac el 2026-11-30. La regla para mantenerla despierta mientras está cortada se implementa en el Hito 5 del plan.
+- **Con el adaptador cortado**, cerrar la tapa duerme la Mac, haya monitor externo o no: para macOS funciona con batería. Se comprobó en esta Mac el 2026-11-30 y el 2026-12-01.
+- **Si todavía carga** al cerrar la tapa y hay un monitor conectado, macOS la deja despierta en el monitor hasta que llega al tope. Entonces `tope` corta el adaptador y la Mac se duerme.
+- Mantenerla despierta con la tapa cerrada y el adaptador cortado será un modo opcional, que se activará con `sudo tope tapa activar` (Hito 5).
 
 ## Desinstalar
 
