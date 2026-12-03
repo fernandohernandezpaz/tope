@@ -9,12 +9,17 @@ final class FakeSMC: SMCAccess {
     var keys: [String: [UInt8]]
     /// Writes received, in order, including the ignored ones.
     var writes: [(key: String, bytes: [UInt8])] = []
+    /// Writes as text (`CHIE=08`), in the same list as the calls of `FakeSleep`,
+    /// so tests can check their relative order.
+    var events: [String] = []
     /// If `true`, records writes but does not change the value (an SMC that does not apply them).
     var ignoreWrites = false
     /// If not `nil`, `write` throws this error without recording anything.
     var writeError: Error?
     /// Bits OR-ed into the first byte of every `CHIE` read, like the bits the SMC sets by itself.
     var extraReadBits: UInt8 = 0
+    /// Keys whose writes are recorded but not applied, like keys the SMC refuses quietly.
+    var ignoredKeys: Set<String> = []
 
     init(keys: [String: [UInt8]] = ["CHIE": [0x00]]) {
         self.keys = keys
@@ -29,7 +34,8 @@ final class FakeSMC: SMCAccess {
     func write(_ key: String, _ bytes: [UInt8]) throws {
         if let writeError { throw writeError }
         writes.append((key, bytes))
-        if !ignoreWrites { keys[key] = bytes }
+        events.append("\(key)=" + bytes.map { String(format: "%02x", $0) }.joined())
+        if !ignoreWrites && !ignoredKeys.contains(key) { keys[key] = bytes }
     }
 }
 
@@ -103,5 +109,29 @@ final class FakeLogger: Logger {
     func error(_ message: String) {
         errors.append(message)
         lines.append(message)
+    }
+}
+
+/// Fake sleep control that records its calls in the event list of a `FakeSMC`.
+final class FakeSleep: SleepControl {
+    private let smc: FakeSMC
+
+    init(smc: FakeSMC) {
+        self.smc = smc
+    }
+
+    /// If `true`, `disable` throws `FakeError` without recording anything.
+    var disableFails = false
+    /// If `true`, `restore` throws `FakeError` without recording anything.
+    var restoreFails = false
+
+    func disable() throws {
+        if disableFails { throw FakeError() }
+        smc.events.append("disable")
+    }
+
+    func restore() throws {
+        if restoreFails { throw FakeError() }
+        smc.events.append("restore")
     }
 }
