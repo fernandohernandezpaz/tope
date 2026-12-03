@@ -261,10 +261,13 @@ public final class Controller {
         if state == .cutOff && keepAwake && !sleepDisabled {
             try sleep?.disable()
             sleepDisabled = true
+            logger.info("tapa: reposo desactivado")
         }
         try chie.set(state)
         if state == .connected && (keepAwake || sleepDisabled) {
+            let wasDisabled = sleepDisabled
             try restoreSleep()
+            if wasDisabled { logger.info("tapa: reposo restaurado") }
         }
     }
 

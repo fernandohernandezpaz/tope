@@ -211,6 +211,19 @@ let lidOpen = Environment(lidClosed: false, externalDisplay: true, physicalCharg
     #expect(r.smc.events == ["CHIE=00", "restore"])
 }
 
+/// The hardware test of 2026-12-02 found these two paths silent in the log.
+@Test func cutAndReconnectLogTheSleepChanges() {
+    let r = ClosedLidRig(chie: 0x00, percentage: 80)
+    r.environment = lidOpen
+    r.controller.tick()
+    r.battery.percentage = 75
+    r.controller.tick()
+    #expect(r.logger.infos == [
+        "tapa: reposo desactivado", "cortado a 80%",
+        "tapa: reposo restaurado", "conectado a 75%",
+    ])
+}
+
 @Test func leavingModeRestoresSleep() {
     let r = ClosedLidRig(chie: 0x00, percentage: 80)
     r.controller.tick()
