@@ -35,10 +35,25 @@ import Testing
 
 @Test func onlyStatusAndHelpRunWithoutRoot() throws {
     let all: [Command] = [.daemon, .status, .set(ceiling: 80, floor: nil), .install,
-                          .uninstall, .rescue, .diagnostic(seconds: 0), .help]
+                          .uninstall, .rescue, .diagnostic(seconds: 0), .help,
+                          .closedLid(enabled: true)]
     #expect(all.filter { !$0.requiresRoot } == [.status, .help])
     #expect(try parseCommand(["daemon"]) == .daemon)
     #expect(try parseCommand(["status"]) == .status)
     #expect(try parseCommand(["install"]) == .install)
     #expect(try parseCommand(["uninstall"]) == .uninstall)
+}
+
+@Test func parseCalibrate() throws {
+    #expect(try parseCommand(["calibrar"]) == .calibrate)
+    #expect(try parseCommand(["calibrar", "cancelar"]) == .cancelCalibration)
+    #expect(throws: CommandError.self) { try parseCommand(["calibrar", "x"]) }
+    #expect(Command.calibrate.requiresRoot && Command.cancelCalibration.requiresRoot)
+}
+
+@Test func parseClosedLid() throws {
+    #expect(try parseCommand(["tapa", "activar"]) == .closedLid(enabled: true))
+    #expect(try parseCommand(["tapa", "desactivar"]) == .closedLid(enabled: false))
+    #expect(throws: CommandError.arguments("uso: tope tapa activar|desactivar")) { try parseCommand(["tapa"]) }
+    #expect(throws: CommandError.arguments("uso: tope tapa activar|desactivar")) { try parseCommand(["tapa", "x"]) }
 }

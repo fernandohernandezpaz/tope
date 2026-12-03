@@ -1,13 +1,17 @@
-// Configuration of the limiter: ceiling and floor, with validation and persistence.
+// Configuration of the limiter: ceiling, floor and the closed-lid option, with
+// validation and persistence.
 
 import Foundation
 
-/// Charge limits: the adapter is cut off at the ceiling and reconnected at the floor.
+/// Charge limits (the adapter is cut off at the ceiling and reconnected at the
+/// floor) and whether the optional closed-lid mode is enabled.
 public struct Config: Codable, Equatable, Sendable {
     /// Percentage at which charging stops (the adapter is cut off).
     public var ceiling: Int
     /// Percentage at which charging resumes (the adapter is reconnected).
     public var floor: Int
+    /// Whether the closed-lid mode is enabled (`tope tapa activar`); off by default.
+    public var closedLid: Bool
 
     /// Default limits: 80% ceiling and 75% floor.
     public static let `default` = Config(ceiling: 80, floor: 75)
@@ -25,12 +29,27 @@ public struct Config: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case ceiling = "tope"
         case floor = "piso"
+        case closedLid = "tapaCerrada"
     }
 
     /// Creates a configuration without validating it. Use `make` for user input.
-    public init(ceiling: Int, floor: Int) {
+    public init(ceiling: Int, floor: Int, closedLid: Bool = false) {
         self.ceiling = ceiling
         self.floor = floor
+        self.closedLid = closedLid
+    }
+
+    /// Decodes a configuration; a missing `tapaCerrada` is read as `false`.
+    ///
+    /// Files written before the closed-lid option have no such key and must
+    /// keep loading with the mode off.
+    ///
+    /// - Throws: `DecodingError` if `tope` or `piso` are missing or not integers.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ceiling = try container.decode(Int.self, forKey: .ceiling)
+        floor = try container.decode(Int.self, forKey: .floor)
+        closedLid = try container.decodeIfPresent(Bool.self, forKey: .closedLid) ?? false
     }
 
     /// Creates a validated configuration.
@@ -38,9 +57,10 @@ public struct Config: Codable, Equatable, Sendable {
     /// - Parameters:
     ///   - ceiling: from 50 to 100.
     ///   - floor: from 20 to `ceiling - 1`; if `nil`, `ceiling - 5`.
+    ///   - closedLid: whether the closed-lid mode is enabled.
     /// - Returns: the configuration.
     /// - Throws: `ConfigError.ceilingOutOfRange` or `ConfigError.invalidFloor`.
-    public static func make(ceiling: Int, floor: Int?) throws -> Config {
+    public static func make(ceiling: Int, floor: Int?, closedLid: Bool = false) throws -> Config {
         guard ceilingRange.contains(ceiling) else {
             throw ConfigError.ceilingOutOfRange(ceiling)
         }
@@ -48,7 +68,18 @@ public struct Config: Codable, Equatable, Sendable {
         guard floor >= minimumFloor, floor < ceiling else {
             throw ConfigError.invalidFloor(floor: floor, ceiling: ceiling)
         }
-        return Config(ceiling: ceiling, floor: floor)
+        return Config(ceiling: ceiling, floor: floor, closedLid: closedLid)
+    }
+
+    /// Returns a copy with new limits, validated like `make`, keeping `closedLid`.
+    ///
+    /// - Parameters:
+    ///   - ceiling: from 50 to 100.
+    ///   - floor: from 20 to `ceiling - 1`; if `nil`, `ceiling - 5`.
+    /// - Returns: the new configuration.
+    /// - Throws: `ConfigError.ceilingOutOfRange` or `ConfigError.invalidFloor`.
+    public func updatingLimits(ceiling: Int, floor: Int?) throws -> Config {
+        try Config.make(ceiling: ceiling, floor: floor, closedLid: closedLid)
     }
 
     /// Loads the configuration from a JSON file and validates it.
@@ -64,7 +95,7 @@ public struct Config: Codable, Equatable, Sendable {
             let data = try Data(contentsOf: url)
             let decoded = try JSONDecoder().decode(Config.self, from: data)
             // Decoding does not validate: an edited file could hold any number.
-            return (try make(ceiling: decoded.ceiling, floor: decoded.floor), nil)
+            return (try decoded.updatingLimits(ceiling: decoded.ceiling, floor: decoded.floor), nil)
         } catch {
             return (.default, "configuración inválida en \(url.path) (\(error)); se usa 80/75")
         }

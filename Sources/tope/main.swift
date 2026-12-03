@@ -4,6 +4,7 @@
 import Darwin
 import Foundation
 import IOKit
+import IOKit.ps
 import IOKit.pwr_mgt
 import TopeCore
 
@@ -19,6 +20,18 @@ func printCHIE(_ chie: CHIEControl) {
         print(state == .connected ? "CHIE = 00 (conectado)" : "CHIE = 08 (cortado)")
     } catch {
         print("CHIE: no se pudo leer (\(error))")
+    }
+}
+
+/// Turns the firmware charge band off, so the Mac charges normally without `tope`.
+func removeFirmwareBand(smc: SMCAccess) {
+    let firmware = SMCFirmwareLimit(smc: smc)
+    guard firmware.isSupported else { return }
+    do {
+        try firmware.remove()
+        print("Banda del firmware quitada")
+    } catch {
+        printError("tope: no se pudo quitar la banda del firmware: \(error)")
     }
 }
 
@@ -46,6 +59,20 @@ func run(_ path: String, _ arguments: [String]) -> Int32 {
         return process.terminationStatus
     } catch {
         return -1
+    }
+}
+
+/// Restores the system sleep (`pmset -a disablesleep 0`) and prints the result.
+///
+/// The closed-lid mode may have left `SleepDisabled = 1` if the daemon died
+/// without stopping; `rescate` and `uninstall` must never leave it behind.
+func restoreSystemSleep() {
+    do {
+        try PmsetSleep().restore()
+        print("Reposo del sistema restaurado (SleepDisabled = 0)")
+    } catch {
+        printError("tope: no se pudo restaurar el reposo: \(error). "
+                   + "Ejecuta «sudo pmset -a disablesleep 0»")
     }
 }
 
@@ -78,19 +105,52 @@ func printStatus() {
         print("CHIE: no se pudo leer (\(error))")
     }
     let (config, problem) = Config.load(from: Paths.config)
-    let method = chooseMethod(config: config, nativeSupported: PowerUILimit().isSupported)
-    print("Método: \(method == .native ? "nativo" : "chie")")
+    let firmware = (try? AppleSMC()).map { SMCFirmwareLimit(smc: $0) }
+    let method = chooseMethod(config: config, nativeSupported: PowerUILimit().isSupported,
+                              firmwareSupported: firmware?.isSupported ?? false)
+    print("Método: \(method == .firmware ? "firmware" : method == .native ? "nativo" : "chie")")
+    if let firmware, firmware.isSupported {
+        if let band = try? firmware.current() {
+            print("Banda del firmware: \(band.lower)-\(band.upper)% (activa)")
+        } else {
+            print("Banda del firmware: desactivada")
+        }
+    }
     print("Tope: \(config.ceiling)%, piso: \(config.floor)%"
           + (problem == nil ? "" : " (valores por defecto: no hay un config.json válido)"))
+    print("Tapa cerrada: \(config.closedLid ? "activada" : "desactivada")")
     print("Daemon: \(daemonLoaded() ? "cargado" : "no cargado")")
+    if let calibration = CalibrationState.load(from: Paths.calibration) {
+        let time = calibration.since.formatted(date: .abbreviated, time: .shortened)
+        print("Calibración: \(calibration.phase.rawValue) desde \(time)")
+    }
 }
 
-/// Saves the limits and restarts the daemon if it is loaded.
+/// Saves the limits, keeping the closed-lid option, and restarts the daemon if it is loaded.
 func saveLimits(ceiling: Int, floor: Int?) {
     do {
-        let config = try Config.make(ceiling: ceiling, floor: floor)
+        let config = try Config.load(from: Paths.config).config
+            .updatingLimits(ceiling: ceiling, floor: floor)
         try config.save(to: Paths.config)
         print("Guardado: tope \(config.ceiling)%, piso \(config.floor)%")
+        if daemonLoaded() {
+            restartDaemon()
+            print("Daemon reiniciado con la configuración nueva")
+        }
+    } catch {
+        printError("tope: no se pudo guardar la configuración: \(error)")
+        exit(1)
+    }
+}
+
+/// Enables or disables the closed-lid mode, keeping the limits, and restarts
+/// the daemon if it is loaded.
+func saveClosedLid(_ enabled: Bool) {
+    do {
+        var config = Config.load(from: Paths.config).config
+        config.closedLid = enabled
+        try config.save(to: Paths.config)
+        print("Tapa cerrada: \(enabled ? "activada" : "desactivada")")
         if daemonLoaded() {
             restartDaemon()
             print("Daemon reiniciado con la configuración nueva")
@@ -112,12 +172,48 @@ func printHelp() {
                                     por defecto, piso = tope − 5)
       sudo tope install             instala el binario y el daemon
       sudo tope uninstall           quita el daemon y deja el adaptador conectado
-      sudo tope rescate             emergencia: deja el adaptador conectado (CHIE = 00)
+      sudo tope rescate             emergencia: deja el adaptador conectado (CHIE = 00),
+                                    quita la banda del firmware y deja el reposo activo
+      sudo tope calibrar            calibra: 15% → 100% → una hora en 100% → ciclo normal
+      sudo tope calibrar cancelar   cancela la calibración en curso
+      sudo tope tapa activar|desactivar
+                                    mantiene la Mac despierta con la tapa cerrada
+                                    y un monitor (desactivado por defecto)
       sudo tope diagnostico [s]     corta y reconecta el adaptador para probarlo;
                                     mantiene el corte s segundos (0–120)
       tope daemon                   bucle de control (lo lanza launchd)
       tope ayuda                    muestra esta ayuda
     """)
+}
+
+// MARK: - Calibration
+
+/// Starts a calibration: saves the discharge phase and restarts the daemon,
+/// which runs it.
+func startCalibration() {
+    guard daemonLoaded() else {
+        printError("tope: instala el daemon primero (sudo tope install)")
+        exit(1)
+    }
+    if let current = CalibrationState.load(from: Paths.calibration) {
+        print("Ya hay una calibración en curso: fase \(current.phase.rawValue)")
+        exit(0)
+    }
+    do {
+        try CalibrationState(phase: .discharge, since: Date()).save(to: Paths.calibration)
+    } catch {
+        printError("tope: no se pudo guardar la calibración: \(error)")
+        exit(1)
+    }
+    restartDaemon()
+    print("Calibración iniciada: descarga hasta 15%, carga hasta 100% y una hora en 100%")
+}
+
+/// Cancels the calibration and restarts the daemon if it is loaded.
+func cancelCalibration() {
+    CalibrationState.delete(at: Paths.calibration)
+    if daemonLoaded() { restartDaemon() }
+    print("Calibración cancelada; sigue el ciclo normal")
 }
 
 // MARK: - Install and uninstall
@@ -188,7 +284,8 @@ func install() {
     }
 }
 
-/// Removes the LaunchDaemon and the binary, leaving the adapter connected.
+/// Removes the LaunchDaemon and the binary, leaving the adapter connected and
+/// the system sleep enabled.
 /// Keeps the configuration and the logs.
 func uninstall() {
     if daemonLoaded() {
@@ -197,12 +294,15 @@ func uninstall() {
         print("Daemon detenido")
     }
     // Written again directly, in case the daemon could not do it.
-    let chie = CHIEControl(smc: openSMC())
+    let smc = openSMC()
+    let chie = CHIEControl(smc: smc)
     do {
         try chie.set(.connected)
     } catch {
         printError("tope: no se pudo escribir CHIE = 00: \(error)")
     }
+    removeFirmwareBand(smc: smc)
+    restoreSystemSleep()
     let native = PowerUILimit()
     if native.isSupported {
         do {
@@ -212,7 +312,7 @@ func uninstall() {
             printError("tope: no se pudo quitar el límite nativo: \(error)")
         }
     }
-    for path in [Paths.plist, Paths.binary] where FileManager.default.fileExists(atPath: path) {
+    for path in [Paths.plist, Paths.binary, Paths.calibration.path] where FileManager.default.fileExists(atPath: path) {
         do {
             try FileManager.default.removeItem(atPath: path)
             print("Borrado \(path)")
@@ -227,6 +327,9 @@ func uninstall() {
 
 /// Controller of the running daemon. Only touched from the main queue.
 var daemonController: Controller?
+
+/// Keeps the Mac awake on inactivity while a calibration runs.
+let sleepAssertion = SleepAssertion()
 
 /// Connection to the root power domain, needed to answer sleep notifications.
 // `nonisolated(unsafe)`: the C power callback reads it, and it only runs on the
@@ -259,6 +362,48 @@ let powerCallback: IOServiceInterestCallback = { _, _, messageType, argument in
     }
 }
 
+// `kIOPMMessageClamshellStateChange` is not imported into Swift either:
+// `iokit_family_msg(sub_iokit_powermanagement, 0x100)` = 0xE0000000 | (13 << 14) | 0x100.
+// Verified on 2026-12-01 against IOKit/pwr_mgt/IOPM.h of macOS 26.
+let messageClamshellStateChange: natural_t = 0xE003_4100
+
+/// Runs a tick when the lid opens or closes (general interest of `IOPMrootDomain`).
+let lidCallback: IOServiceInterestCallback = { _, _, messageType, _ in
+    guard messageType == messageClamshellStateChange else { return }
+    MainActor.assumeIsolated { daemonController?.tick() }
+}
+
+/// Runs a tick when the power source changes: charger plugged or unplugged,
+/// adapter cut off or reconnected, or a new percentage.
+let powerSourceCallback: IOPowerSourceCallbackType = { _ in
+    MainActor.assumeIsolated { daemonController?.tick() }
+}
+
+/// Subscribes to the lid changes on the main queue.
+///
+/// - Returns: `false` if the subscription failed; the 60-second timer still runs.
+@MainActor
+func registerLidNotification() -> Bool {
+    let rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+    guard rootDomain != 0, let port = IONotificationPortCreate(kIOMainPortDefault) else { return false }
+    defer { IOObjectRelease(rootDomain) }
+    IONotificationPortSetDispatchQueue(port, .main)
+    var notification: io_object_t = 0
+    return IOServiceAddInterestNotification(
+        port, rootDomain, kIOGeneralInterest, lidCallback, nil, &notification) == KERN_SUCCESS
+}
+
+/// Subscribes to the power source changes on the main run loop.
+///
+/// - Returns: `false` if the subscription failed; the 60-second timer still runs.
+@MainActor
+func registerPowerSourceNotification() -> Bool {
+    guard let source = IOPSNotificationCreateRunLoopSource(powerSourceCallback, nil)?
+        .takeRetainedValue() else { return false }
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+    return true
+}
+
 /// Runs the control loop until a signal stops it.
 ///
 /// Everything runs on the main queue: signals, timer and power notifications.
@@ -279,9 +424,29 @@ func runDaemon() -> Never {
         log.error("no se pudo abrir el SMC: \(error)")
         exit(1)
     }
+    // A calibration saved before a daemon or Mac restart resumes from its phase,
+    // after `start()` has written `CHIE = 00` as always.
     let controller = Controller(
         config: config, chie: CHIEControl(smc: smc), battery: IOPSBattery(),
-        native: PowerUILimit(), logger: log)
+        native: PowerUILimit(), logger: log,
+        calibration: CalibrationState.load(from: Paths.calibration),
+        closedLidEnabled: config.closedLid,
+        saveCalibration: { state in
+            guard let state else {
+                CalibrationState.delete(at: Paths.calibration)
+                return
+            }
+            do {
+                try state.save(to: Paths.calibration)
+            } catch {
+                log.error("no se pudo guardar la calibración: \(error)")
+            }
+        },
+        blockSleep: { sleepAssertion.set($0) },
+        now: Date.init,
+        environment: readEnvironment,
+        sleep: PmsetSleep(),
+        firmware: SMCFirmwareLimit(smc: smc))
     daemonController = controller
     controller.start()
 
@@ -305,6 +470,26 @@ func runDaemon() -> Never {
     timer.setEventHandler { MainActor.assumeIsolated { daemonController?.tick() } }
     timer.resume()
 
+    // With the closed-lid mode enabled and the adapter cut off, neither
+    // unplugging nor plugging in the charger sends a power-source notification:
+    // for macOS the Mac already runs on battery (verified on 2026-12-01 on
+    // macOS 26.7.3, M4 Pro). Polling every 2 s while `fastPoll` holds restores
+    // the sleep within about 2 s of unplugging, instead of up to 60 s with the
+    // lid closed and the Mac on battery. With the mode off there is no fast poll.
+    var fastTimer: DispatchSourceTimer?
+    if config.closedLid {
+        let source = DispatchSource.makeTimerSource(queue: .main)
+        source.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
+        source.setEventHandler {
+            MainActor.assumeIsolated {
+                guard let controller = daemonController, controller.fastPoll else { return }
+                controller.tick()
+            }
+        }
+        source.resume()
+        fastTimer = source
+    }
+
     var notifier: io_object_t = 0
     var port: IONotificationPortRef?
     rootPort = IORegisterForSystemPower(nil, &port, powerCallback, &notifier)
@@ -313,10 +498,19 @@ func runDaemon() -> Never {
     } else {
         IONotificationPortSetDispatchQueue(port, .main)
     }
+    // Power-source changes (charging, reconnecting) arrive here at once. With
+    // the adapter cut off, plugging or unplugging the charger sends nothing;
+    // the 2 s poll above covers that case in the closed-lid mode.
+    if !registerPowerSourceNotification() {
+        log.error("no se pudo registrar el aviso de cambio de energía; el ciclo sigue cada 60 s")
+    }
+    if !registerLidNotification() {
+        log.error("no se pudo registrar el aviso de la tapa; el ciclo sigue cada 60 s")
+    }
 
     CFRunLoopRun()
     // `CFRunLoopRun()` only returns if the run loop is stopped: leave the adapter connected.
-    withExtendedLifetime((signalSources, timer)) {}
+    withExtendedLifetime((signalSources, timer, fastTimer)) {}
     controller.stop()
     exit(1)
 }
@@ -359,6 +553,15 @@ case .install:
 case .uninstall:
     uninstall()
 
+case .calibrate:
+    startCalibration()
+
+case .cancelCalibration:
+    cancelCalibration()
+
+case .closedLid(let enabled):
+    saveClosedLid(enabled)
+
 case .diagnostic(let seconds):
     // The daemon and the diagnostic must not write `CHIE` at the same time.
     if daemonLoaded() {
@@ -382,11 +585,14 @@ case .diagnostic(let seconds):
     exit(ok ? 0 : 2)
 
 case .rescue:
-    let chie = CHIEControl(smc: openSMC())
+    let smc = openSMC()
+    let chie = CHIEControl(smc: smc)
     do {
         try chie.set(.connected)
     } catch {
         printError("tope: no se pudo reconectar: \(error)")
     }
+    removeFirmwareBand(smc: smc)
+    restoreSystemSleep()
     printCHIE(chie)
 }
