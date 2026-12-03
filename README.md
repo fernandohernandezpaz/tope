@@ -6,20 +6,84 @@ Si el sistema soporta el límite de carga nativo de Apple y el tope es de 80% o 
 
 Está escrito en Swift, sin dependencias de terceros, y corre en segundo plano como LaunchDaemon desde el arranque.
 
+## ¿Por qué?
+
+Las baterías de iones de litio se desgastan más rápido cuando pasan mucho tiempo cerca del 100% de carga. Si la Mac vive enchufada a un monitor o a un cargador, mantenerla entre 75% y 80% alarga la vida útil de la batería sin que tengas que desenchufarla a mano.
+
+## Cómo funciona
+
+1. Un daemon (`tope`) arranca con el sistema y lee el porcentaje de la batería periódicamente.
+2. Si macOS ofrece el límite de carga nativo y el tope es 80% o más, delega en él.
+3. Si no, aplica una histéresis sobre la clave `CHIE` del SMC:
+   - batería ≥ **tope**: corta el adaptador (`CHIE` distinto de `00`) y la Mac funciona con batería;
+   - batería ≤ **piso**: reconecta el adaptador (`CHIE = 00`) y vuelve a cargar.
+4. Ante cualquier error, al detenerse o al desinstalarse, deja el adaptador conectado.
+
 ## Requisitos
 
 - MacBook con Apple Silicon. Probado en una MacBook Pro M4 Pro con macOS 26.7.3.
 - Las Command Line Tools de Xcode (`xcode-select --install`). No hace falta Xcode.
+- Git, para clonar el repositorio (viene con las Command Line Tools).
+- Una cuenta de administrador (la instalación usa `sudo`).
 - Que `battery` (actuallymentor) no esté instalado: los dos escribirían `CHIE` a la vez. `tope install` lo comprueba.
 
-## Compilar e instalar
+## Instalación
+
+1. Instala las Command Line Tools, si no las tienes:
+
+   ```bash
+   xcode-select --install
+   ```
+
+2. Clona el repositorio:
+
+   ```bash
+   git clone https://github.com/fernandohernandezpaz/tope.git
+   cd tope
+   ```
+
+3. Compila en modo release:
+
+   ```bash
+   swift build -c release
+   ```
+
+4. (Opcional, recomendado) Comprueba que tu Mac admite el corte del adaptador antes de instalar el daemon:
+
+   ```bash
+   sudo .build/release/tope diagnostico 5
+   ```
+
+5. Instala:
+
+   ```bash
+   sudo .build/release/tope install
+   ```
+
+   `install` copia el binario a `/usr/local/bin/tope`, lo firma ad hoc, crea la configuración (80/75) si no existe y carga el LaunchDaemon `io.github.fernandohernandezpaz.tope`. macOS avisará de un ítem en segundo plano nuevo. Si se desactiva en **Ajustes del Sistema → General → Ítems de inicio**, `tope` deja de correr.
+
+6. Verifica que está funcionando:
+
+   ```bash
+   tope status
+   ```
+
+7. (Opcional) Cambia los límites, por ejemplo a tope 85 y piso 80:
+
+   ```bash
+   sudo tope set 85 80
+   ```
+
+### Actualizar
 
 ```bash
+cd tope
+git pull
 swift build -c release
 sudo .build/release/tope install
 ```
 
-`install` copia el binario a `/usr/local/bin/tope`, lo firma ad hoc, crea la configuración (80/75) si no existe y carga el LaunchDaemon `io.github.fernandohernandezpaz.tope`. macOS avisará de un ítem en segundo plano nuevo. Si se desactiva en **Ajustes del Sistema → General → Ítems de inicio**, `tope` deja de correr.
+`install` reemplaza el binario y recarga el daemon. La configuración existente se conserva.
 
 ## Uso
 
