@@ -18,6 +18,8 @@ final class FakeSMC: SMCAccess {
     var writeError: Error?
     /// Bits OR-ed into the first byte of every `CHIE` read, like the bits the SMC sets by itself.
     var extraReadBits: UInt8 = 0
+    /// Keys whose writes are recorded but not applied, like keys the SMC refuses quietly.
+    var ignoredKeys: Set<String> = []
 
     init(keys: [String: [UInt8]] = ["CHIE": [0x00]]) {
         self.keys = keys
@@ -33,7 +35,7 @@ final class FakeSMC: SMCAccess {
         if let writeError { throw writeError }
         writes.append((key, bytes))
         events.append("\(key)=" + bytes.map { String(format: "%02x", $0) }.joined())
-        if !ignoreWrites { keys[key] = bytes }
+        if !ignoreWrites && !ignoredKeys.contains(key) { keys[key] = bytes }
     }
 }
 
