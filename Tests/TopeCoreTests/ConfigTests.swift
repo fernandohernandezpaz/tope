@@ -59,3 +59,32 @@ func temporaryDirectory() throws -> URL {
         #expect(loaded.problem != nil)
     }
 }
+
+/// Review focus 2: a `config.json` written before the closed-lid option still loads, with the mode off.
+@Test func loadWithoutClosedLidKeyDefaultsToFalse() throws {
+    let url = try temporaryDirectory().appendingPathComponent("config.json")
+    try #"{"tope":80,"piso":75}"#.write(to: url, atomically: true, encoding: .utf8)
+    let loaded = Config.load(from: url)
+    #expect(loaded.config.closedLid == false)
+    #expect(loaded.problem == nil)
+}
+
+@Test func loadKeepsClosedLid() throws {
+    let url = try temporaryDirectory().appendingPathComponent("config.json")
+    try #"{"tope":80,"piso":75,"tapaCerrada":true}"#.write(to: url, atomically: true, encoding: .utf8)
+    #expect(Config.load(from: url).config.closedLid == true)
+}
+
+@Test func saveAndLoadKeepsClosedLid() throws {
+    let url = try temporaryDirectory().appendingPathComponent("config.json")
+    try Config(ceiling: 85, floor: 80, closedLid: true).save(to: url)
+    #expect(Config.load(from: url).config == Config(ceiling: 85, floor: 80, closedLid: true))
+    #expect(try String(contentsOf: url, encoding: .utf8).contains("\"tapaCerrada\""))
+}
+
+/// Review focus 3: `tope set` after `tope tapa activar` keeps the mode on.
+@Test func updatingLimitsKeepsClosedLid() throws {
+    let config = Config(ceiling: 80, floor: 75, closedLid: true)
+    #expect(try config.updatingLimits(ceiling: 85, floor: nil) == Config(ceiling: 85, floor: 80, closedLid: true))
+    #expect(throws: ConfigError.ceilingOutOfRange(40)) { try config.updatingLimits(ceiling: 40, floor: nil) }
+}

@@ -1,6 +1,7 @@
 // Reads the percentage and the power source of the internal battery.
 
 import Foundation
+import IOKit
 import IOKit.ps
 
 /// One reading of the battery state.
@@ -89,4 +90,65 @@ public struct IOPSBattery: BatterySource {
             onBattery: state == kIOPSBatteryPowerValue
         )
     }
+}
+
+/// Reads the closed-lid signals from the IOKit registry (does not require root).
+///
+/// Any signal that cannot be read counts as `false`, so in doubt the closed-lid
+/// mode is off and the system sleep is never disabled.
+///
+/// - Returns: the current signals.
+public func readEnvironment() -> Environment {
+    Environment(
+        lidClosed: registryProperty(serviceNamed: "IOPMrootDomain", "AppleClamshellState") as? Bool ?? false,
+        externalDisplay: externalDisplayConnected(),
+        physicalCharger: physicalChargerPlugged())
+}
+
+/// Whether the charger is physically plugged in.
+// Verified on 2026-11-30 on macOS 26.7.3 (M4 Pro): with `CHIE = 08` and the
+// charger plugged in, `ExternalConnected` and `AppleRawExternalConnected` turn
+// `No` and `IOPSCopyExternalPowerAdapterDetails` returns nil, but
+// `AdapterDetails` keeps `Watts = 100`; unplugging the charger empties it.
+func physicalChargerPlugged() -> Bool {
+    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+    guard service != 0 else { return false }
+    defer { IOObjectRelease(service) }
+    let details = property(of: service, "AdapterDetails") as? [String: Any]
+    return (details?["Watts"] as? Int ?? 0) > 0
+}
+
+/// Whether an external display is connected.
+// Verified on 2026-11-30 on macOS 26.7.3 (M4 Pro): the external framebuffers
+// exist even with no display, but only publish `DisplayWidth` with one
+// connected (1920 with a 1080p monitor).
+func externalDisplayConnected() -> Bool {
+    var iterator: io_iterator_t = 0
+    guard IOServiceGetMatchingServices(
+        kIOMainPortDefault, IOServiceMatching("IOMobileFramebufferShim"), &iterator) == KERN_SUCCESS
+    else { return false }
+    defer { IOObjectRelease(iterator) }
+    var found = false
+    while case let service = IOIteratorNext(iterator), service != 0 {
+        if property(of: service, "external") as? Bool == true,
+           (property(of: service, "DisplayWidth") as? Int ?? 0) > 0 {
+            found = true
+        }
+        IOObjectRelease(service)
+    }
+    return found
+}
+
+/// Reads one property of the first service with the given name.
+func registryProperty(serviceNamed name: String, _ key: String) -> Any? {
+    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching(name))
+    guard service != 0 else { return nil }
+    defer { IOObjectRelease(service) }
+    return property(of: service, key)
+}
+
+/// Reads one property of a registry entry.
+func property(of service: io_service_t, _ key: String) -> Any? {
+    IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
+        .takeRetainedValue()
 }
