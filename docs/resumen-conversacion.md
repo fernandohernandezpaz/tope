@@ -120,3 +120,9 @@ El motivo principal es **depender menos de terceros**: tener una herramienta pro
 **Conclusión:** en esta Mac (Mac16,8, M4 Pro, macOS 26.7.3, firmware `20457.41.3`) root sí puede escribir el límite del firmware, y el firmware mantiene la carga fija con el cargador conectado, sin cortar el adaptador. Es lo que hacía `battery` antes de la actualización. Contradice lo que se leyó en fuentes externas (que root no podía), que vale para otro firmware.
 
 **Siguiente:** diseñar un método nuevo de `tope` que use esta banda (pendiente de aprobación del usuario).
+
+## Método «firmware» en `tope` (2026-12-02)
+
+Rama `feat/limite-firmware`. `tope` usa la banda del firmware antes que el límite nativo y que `CHIE`. Prueba en hardware a las 22:54 con `sudo tope set 75`: el log registró `método: firmware, banda 70-75%`, cargó de 73% a 75% a unos 3,9 A con `CHIE = 00` y se detuvo sola en 75% con `Amperage = 0`, `IsCharging = No`, fuente AC y el cargador conectado, sin cortar el adaptador.
+
+Pendiente: probarla dormida, con la tapa cerrada y tras un reinicio, y abrir el PR.
