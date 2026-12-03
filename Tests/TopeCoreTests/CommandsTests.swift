@@ -10,3 +10,35 @@ import Testing
     #expect(throws: CommandError.self) { try parseCommand(["diagnostico", "x"]) }
     #expect(try parseCommand(["rescate"]) == .rescue)
 }
+
+@Test func parseSet() throws {
+    #expect(try parseCommand(["set", "85"]) == .set(ceiling: 85, floor: nil))
+    #expect(try parseCommand(["set", "85", "78"]) == .set(ceiling: 85, floor: 78))
+}
+
+@Test func parseSetRejectsHigherFloor() {
+    #expect(throws: CommandError.self) { try parseCommand(["set", "80", "90"]) }
+}
+
+@Test func parseSetRejectsText() {
+    #expect(throws: CommandError.self) { try parseCommand(["set", "abc"]) }
+}
+
+@Test func parseEmptyIsHelp() throws {
+    #expect(try parseCommand([]) == .help)
+    #expect(try parseCommand(["ayuda"]) == .help)
+}
+
+@Test func parseUnknown() {
+    #expect(throws: CommandError.unknown("volar")) { try parseCommand(["volar"]) }
+}
+
+@Test func onlyStatusAndHelpRunWithoutRoot() throws {
+    let all: [Command] = [.daemon, .status, .set(ceiling: 80, floor: nil), .install,
+                          .uninstall, .rescue, .diagnostic(seconds: 0), .help]
+    #expect(all.filter { !$0.requiresRoot } == [.status, .help])
+    #expect(try parseCommand(["daemon"]) == .daemon)
+    #expect(try parseCommand(["status"]) == .status)
+    #expect(try parseCommand(["install"]) == .install)
+    #expect(try parseCommand(["uninstall"]) == .uninstall)
+}

@@ -1,13 +1,37 @@
-// Subcommands of `tope` and how they are parsed from the command line.
+// Subcommands of `tope`, how they are parsed from the command line, and system paths.
 // Subcommand names and error messages are in Spanish: they are what the user sees.
+
+import Foundation
 
 /// A `tope` subcommand.
 public enum Command: Equatable {
+    /// Control loop (`daemon`); launchd runs it as root.
+    case daemon
+    /// Shows percentage, power source, `CHIE`, method and limits (`status`).
+    case status
+    /// Saves the limits (`set <tope> [piso]`); `floor` is `nil` when omitted.
+    case set(ceiling: Int, floor: Int?)
+    /// Installs the binary and the LaunchDaemon (`install`).
+    case install
+    /// Removes the LaunchDaemon and the binary, leaving `CHIE = 00` (`uninstall`).
+    case uninstall
+    /// Emergency (`rescate`): only sets `CHIE = 00`.
+    case rescue
     /// Yes/no gate (`diagnostico`): cuts off, confirms the switch to battery and
     /// reconnects. `seconds` is how long the cut is held after confirming it.
     case diagnostic(seconds: Int)
-    /// Emergency (`rescate`): only sets `CHIE = 00`.
-    case rescue
+    /// Prints the list of subcommands (`ayuda`, or no arguments).
+    case help
+
+    /// Whether the subcommand writes to the system and therefore requires root.
+    ///
+    /// Only `status` and `help` run without root: reading the SMC does not require it.
+    public var requiresRoot: Bool {
+        switch self {
+        case .status, .help: false
+        default: true
+        }
+    }
 }
 
 /// Errors while parsing the arguments.
@@ -18,32 +42,88 @@ public enum CommandError: Error, Equatable {
     case arguments(String)
 }
 
+/// System paths used by `tope`.
+public enum Paths {
+    /// Configuration file with ceiling and floor.
+    public static let config = URL(fileURLWithPath: "/Library/Application Support/tope/config.json")
+    /// Log of the daemon, rotated by `FileLog`.
+    public static let log = URL(fileURLWithPath: "/Library/Logs/tope.log")
+    /// Where launchd sends stdout and stderr. It is not `tope.log` because
+    /// `FileLog` rotates that file while launchd keeps it open.
+    public static let errorLog = "/Library/Logs/tope.stderr.log"
+    /// Installed binary; `/usr/local/bin` belongs to `root:wheel` with mode 755.
+    public static let binary = "/usr/local/bin/tope"
+    /// LaunchDaemon property list.
+    public static let plist = "/Library/LaunchDaemons/io.github.fernandohernandezpaz.tope.plist"
+    /// launchd label of the daemon.
+    public static let label = "io.github.fernandohernandezpaz.tope"
+}
+
 /// Maximum number of seconds `diagnostico` can hold the cut.
 let maxDiagnosticSeconds = 120
 
 /// Parses the command-line arguments.
 ///
 /// - Parameter args: the arguments, without the program name.
-/// - Returns: the requested subcommand.
+/// - Returns: the requested subcommand; with no arguments, `.help`.
 /// - Throws: `CommandError.unknown` or `CommandError.arguments`.
 public func parseCommand(_ args: [String]) throws -> Command {
-    guard let name = args.first else { throw CommandError.unknown("") }
+    guard let name = args.first else { return .help }
     let rest = Array(args.dropFirst())
-    switch name {
-    case "diagnostico":
-        guard rest.count <= 1 else {
-            throw CommandError.arguments("diagnostico acepta como mucho un número de segundos")
-        }
-        guard let text = rest.first else { return .diagnostic(seconds: 0) }
-        guard let seconds = Int(text), (0...maxDiagnosticSeconds).contains(seconds) else {
-            throw CommandError.arguments(
-                "los segundos deben ser un entero de 0 a \(maxDiagnosticSeconds)")
-        }
-        return .diagnostic(seconds: seconds)
-    case "rescate":
-        guard rest.isEmpty else { throw CommandError.arguments("rescate no acepta argumentos") }
-        return .rescue
-    default:
-        throw CommandError.unknown(name)
+
+    /// Fails if the subcommand received arguments it does not take.
+    func noArguments(_ command: Command) throws -> Command {
+        guard rest.isEmpty else { throw CommandError.arguments("\(name) no acepta argumentos") }
+        return command
     }
+
+    switch name {
+    case "daemon": return try noArguments(.daemon)
+    case "status": return try noArguments(.status)
+    case "install": return try noArguments(.install)
+    case "uninstall": return try noArguments(.uninstall)
+    case "rescate": return try noArguments(.rescue)
+    case "ayuda": return try noArguments(.help)
+    case "set": return try parseSet(rest)
+    case "diagnostico": return try parseDiagnostic(rest)
+    default: throw CommandError.unknown(name)
+    }
+}
+
+/// Parses `set <tope> [piso]` and validates it with `Config.make`.
+private func parseSet(_ rest: [String]) throws -> Command {
+    guard (1...2).contains(rest.count) else {
+        throw CommandError.arguments("uso: tope set <tope> [piso]")
+    }
+    guard let ceiling = Int(rest[0]) else {
+        throw CommandError.arguments("el tope debe ser un número entero")
+    }
+    var floor: Int?
+    if rest.count == 2 {
+        guard let value = Int(rest[1]) else {
+            throw CommandError.arguments("el piso debe ser un número entero")
+        }
+        floor = value
+    }
+    do {
+        _ = try Config.make(ceiling: ceiling, floor: floor)
+    } catch ConfigError.ceilingOutOfRange {
+        throw CommandError.arguments("el tope debe estar entre 50 y 100")
+    } catch {
+        throw CommandError.arguments("el piso debe estar entre 20 y el tope menos 1")
+    }
+    return .set(ceiling: ceiling, floor: floor)
+}
+
+/// Parses `diagnostico [segundos]`.
+private func parseDiagnostic(_ rest: [String]) throws -> Command {
+    guard rest.count <= 1 else {
+        throw CommandError.arguments("diagnostico acepta como mucho un número de segundos")
+    }
+    guard let text = rest.first else { return .diagnostic(seconds: 0) }
+    guard let seconds = Int(text), (0...maxDiagnosticSeconds).contains(seconds) else {
+        throw CommandError.arguments(
+            "los segundos deben ser un entero de 0 a \(maxDiagnosticSeconds)")
+    }
+    return .diagnostic(seconds: seconds)
 }

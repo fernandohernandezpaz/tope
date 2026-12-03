@@ -24,6 +24,12 @@ public struct CHIEControl {
     static let cutOffValue: UInt8 = 0x08
     /// Value of `CHIE` with the adapter connected.
     static let connectedValue: UInt8 = 0x00
+    /// Bit of `CHIE` that says whether the adapter is cut off.
+    // Verified on 2026-12-01 on macOS 26.7.3 (M4 Pro), sampling every 100 ms:
+    // about 300 ms after plugging in the charger the SMC turns on bit `0x10`
+    // by itself for about 120 ms (`08 → 18 → 08`, or `00 → 10 → 00`), with no
+    // writes. Only this bit carries the cut-off state; the others are ignored.
+    static let cutOffBit: UInt8 = 0x08
 
     private let smc: SMCAccess
 
@@ -36,8 +42,9 @@ public struct CHIEControl {
 
     /// Reads the current adapter state.
     ///
-    /// `0x00` is `.connected`; any other byte is read as `.cutOff`, so an
-    /// unknown value is never taken as connected.
+    /// Only bit `0x08` counts: set is `.cutOff`, clear is `.connected`. The
+    /// SMC sets other bits by itself (such as `0x10` right after plugging
+    /// in the charger), and they say nothing about the cut-off.
     ///
     /// - Returns: the state according to `CHIE`.
     /// - Throws: `SMCError` if the read fails, or
@@ -47,23 +54,30 @@ public struct CHIEControl {
         guard let first = bytes.first else {
             throw SMCError.wrongSize(expected: 1, received: 0)
         }
-        return first == Self.connectedValue ? .connected : .cutOff
+        return Self.state(of: first)
+    }
+
+    /// Interprets a `CHIE` byte by its cut-off bit alone.
+    static func state(of byte: UInt8) -> AdapterState {
+        byte & cutOffBit != 0 ? .cutOff : .connected
     }
 
     /// Sets the adapter state and checks that the SMC applied it.
     ///
     /// Reads `CHIE` back after writing, because the SMC can accept
-    /// a write without applying it.
+    /// a write without applying it. Only the cut-off bit of the value read
+    /// back is compared, because the SMC can set other bits by itself.
     ///
     /// - Parameter state: `.cutOff` writes `0x08`; `.connected`, `0x00`.
     /// - Throws: `SMCError` if the write or the read-back fails, or
-    ///   `CHIEControlError.notApplied` if the value read back does not match.
+    ///   `CHIEControlError.notApplied` (with the whole bytes read back) if the
+    ///   cut-off bit read back does not match.
     /// - Important: On error, the caller must try `set(.connected)`.
     public func set(_ state: AdapterState) throws {
         let value = state == .cutOff ? Self.cutOffValue : Self.connectedValue
         try smc.write(Self.key, [value])
         let readBack = try smc.read(Self.key)
-        guard readBack == [value] else {
+        guard let first = readBack.first, Self.state(of: first) == state else {
             throw CHIEControlError.notApplied(requested: state, read: readBack)
         }
     }
