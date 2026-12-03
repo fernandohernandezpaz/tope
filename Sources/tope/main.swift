@@ -23,6 +23,18 @@ func printCHIE(_ chie: CHIEControl) {
     }
 }
 
+/// Turns the firmware charge band off, so the Mac charges normally without `tope`.
+func removeFirmwareBand(smc: SMCAccess) {
+    let firmware = SMCFirmwareLimit(smc: smc)
+    guard firmware.isSupported else { return }
+    do {
+        try firmware.remove()
+        print("Banda del firmware quitada")
+    } catch {
+        printError("tope: no se pudo quitar la banda del firmware: \(error)")
+    }
+}
+
 /// Opens the real SMC or exits with code 1.
 func openSMC() -> AppleSMC {
     do {
@@ -93,8 +105,17 @@ func printStatus() {
         print("CHIE: no se pudo leer (\(error))")
     }
     let (config, problem) = Config.load(from: Paths.config)
-    let method = chooseMethod(config: config, nativeSupported: PowerUILimit().isSupported)
-    print("Método: \(method == .native ? "nativo" : "chie")")
+    let firmware = (try? AppleSMC()).map { SMCFirmwareLimit(smc: $0) }
+    let method = chooseMethod(config: config, nativeSupported: PowerUILimit().isSupported,
+                              firmwareSupported: firmware?.isSupported ?? false)
+    print("Método: \(method == .firmware ? "firmware" : method == .native ? "nativo" : "chie")")
+    if let firmware, firmware.isSupported {
+        if let band = try? firmware.current() {
+            print("Banda del firmware: \(band.lower)-\(band.upper)% (activa)")
+        } else {
+            print("Banda del firmware: desactivada")
+        }
+    }
     print("Tope: \(config.ceiling)%, piso: \(config.floor)%"
           + (problem == nil ? "" : " (valores por defecto: no hay un config.json válido)"))
     print("Tapa cerrada: \(config.closedLid ? "activada" : "desactivada")")
@@ -151,8 +172,8 @@ func printHelp() {
                                     por defecto, piso = tope − 5)
       sudo tope install             instala el binario y el daemon
       sudo tope uninstall           quita el daemon y deja el adaptador conectado
-      sudo tope rescate             emergencia: deja el adaptador conectado (CHIE = 00)
-                                    y el reposo del sistema activo
+      sudo tope rescate             emergencia: deja el adaptador conectado (CHIE = 00),
+                                    quita la banda del firmware y deja el reposo activo
       sudo tope calibrar            calibra: 15% → 100% → una hora en 100% → ciclo normal
       sudo tope calibrar cancelar   cancela la calibración en curso
       sudo tope tapa activar|desactivar
@@ -273,12 +294,14 @@ func uninstall() {
         print("Daemon detenido")
     }
     // Written again directly, in case the daemon could not do it.
-    let chie = CHIEControl(smc: openSMC())
+    let smc = openSMC()
+    let chie = CHIEControl(smc: smc)
     do {
         try chie.set(.connected)
     } catch {
         printError("tope: no se pudo escribir CHIE = 00: \(error)")
     }
+    removeFirmwareBand(smc: smc)
     restoreSystemSleep()
     let native = PowerUILimit()
     if native.isSupported {
@@ -422,7 +445,8 @@ func runDaemon() -> Never {
         blockSleep: { sleepAssertion.set($0) },
         now: Date.init,
         environment: readEnvironment,
-        sleep: PmsetSleep())
+        sleep: PmsetSleep(),
+        firmware: SMCFirmwareLimit(smc: smc))
     daemonController = controller
     controller.start()
 
@@ -561,12 +585,14 @@ case .diagnostic(let seconds):
     exit(ok ? 0 : 2)
 
 case .rescue:
-    let chie = CHIEControl(smc: openSMC())
+    let smc = openSMC()
+    let chie = CHIEControl(smc: smc)
     do {
         try chie.set(.connected)
     } catch {
         printError("tope: no se pudo reconectar: \(error)")
     }
+    removeFirmwareBand(smc: smc)
     restoreSystemSleep()
     printCHIE(chie)
 }

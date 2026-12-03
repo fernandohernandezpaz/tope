@@ -63,6 +63,10 @@ public final class Controller {
     private let sleep: SleepControl?
     /// Whether the optional closed-lid mode is enabled (`tope tapa activar`).
     private let closedLidEnabled: Bool
+    /// The firmware charge band, or `nil` if this Mac or the caller has none.
+    private let firmware: FirmwareLimitAccess?
+    /// Consecutive cycles in which checking the firmware band failed.
+    private var firmwareFailures = 0
     /// Whether this controller disabled the system sleep and has not restored it yet.
     private var sleepDisabled = false
     /// Consecutive cycles in which `Environment.keepAwake` held; any other reading resets it.
@@ -86,6 +90,7 @@ public final class Controller {
     ///   - environment: reads the closed-lid signals.
     ///   - sleep: disables and restores the system sleep; `nil` turns the
     ///     closed-lid mode off.
+    ///   - firmware: the firmware charge band; `nil` never uses it.
     public init(config: Config, chie: CHIEControl, battery: BatterySource,
                 native: NativeLimitAccess, logger: Logger,
                 calibration: CalibrationState? = nil,
@@ -96,7 +101,8 @@ public final class Controller {
                 environment: @escaping () -> Environment = {
                     Environment(lidClosed: false, externalDisplay: false, physicalCharger: false)
                 },
-                sleep: SleepControl? = nil) {
+                sleep: SleepControl? = nil,
+                firmware: FirmwareLimitAccess? = nil) {
         self.config = config
         self.chie = chie
         self.battery = battery
@@ -109,6 +115,7 @@ public final class Controller {
         self.environment = environment
         self.sleep = sleep
         self.closedLidEnabled = closedLidEnabled
+        self.firmware = firmware
     }
 
     /// Starts the daemon: leaves the adapter connected before anything else.
@@ -130,6 +137,10 @@ public final class Controller {
                 do { try native.remove() } catch { logger.error("no se pudo quitar el límite nativo: \(error)") }
                 method = .chie
             }
+            if method == .firmware {
+                removeFirmwareBand(reason: "calibración")
+                method = .chie
+            }
             blockSleep(true)
             logger.info("calibración: fase \(calibration.phase.rawValue)")
         }
@@ -137,7 +148,19 @@ public final class Controller {
 
     /// Chooses the method and, if it is native, sets the limit (falling back to `CHIE`).
     private func applyMethod() {
-        method = chooseMethod(config: config, nativeSupported: native.isSupported)
+        method = chooseMethod(config: config, nativeSupported: native.isSupported,
+                              firmwareSupported: firmware?.isSupported ?? false)
+        if method == .firmware {
+            do {
+                try firmware?.set(upper: config.ceiling, lower: config.floor)
+                firmwareFailures = 0
+                logger.info("método: firmware, banda \(config.floor)-\(config.ceiling)%")
+                return
+            } catch {
+                logger.error("banda del firmware falló (\(error)); se usa CHIE")
+                method = .chie
+            }
+        }
         if method == .native {
             do {
                 try native.set(config.ceiling)
@@ -166,6 +189,10 @@ public final class Controller {
     public func tick(reason: TickReason? = nil) {
         if let reason { logState(reason) }
         defer { updateFastPoll() }
+        if method == .firmware {
+            reconcileFirmwareBand()
+            return
+        }
         // With the native limit, macOS stops charging by itself.
         guard method == .chie else { return }
         do {
@@ -176,9 +203,44 @@ public final class Controller {
         }
     }
 
+    /// Rewrites the firmware band if it is no longer the configured one.
+    ///
+    /// The firmware keeps the charge by itself, also asleep; the daemon only
+    /// checks every cycle that nothing reset the band. After two failed cycles
+    /// in a row it falls back to `CHIE`, so the ceiling is never left unguarded.
+    private func reconcileFirmwareBand() {
+        guard let firmware else { return }
+        let wanted = FirmwareBand(upper: config.ceiling, lower: config.floor)
+        do {
+            if try firmware.current() != wanted {
+                try firmware.set(upper: wanted.upper, lower: wanted.lower)
+                logger.info("firmware: banda restaurada")
+            }
+            firmwareFailures = 0
+        } catch {
+            firmwareFailures += 1
+            logger.error("firmware: \(error)")
+            if firmwareFailures >= 2 {
+                removeFirmwareBand(reason: "firmware")
+                method = .chie
+                logger.info("método: CHIE, tope \(config.ceiling)%, piso \(config.floor)%")
+            }
+        }
+    }
+
+    /// Turns the firmware band off, so the Mac charges normally, and logs a failure.
+    private func removeFirmwareBand(reason: String) {
+        guard let firmware, firmware.isSupported else { return }
+        do {
+            try firmware.remove()
+        } catch {
+            logger.error("\(reason): no se pudo quitar la banda del firmware: \(error)")
+        }
+    }
+
     /// Recomputes `fastPoll` from the adapter state left by the cycle.
     private func updateFastPoll() {
-        guard closedLidEnabled else { return }
+        guard closedLidEnabled, method == .chie else { fastPoll = false; return }
         // A failed read counts as cut off: polling more often is the safe side.
         fastPoll = sleepDisabled || (try? chie.read()) != .connected
     }
@@ -310,6 +372,7 @@ public final class Controller {
     /// - Important: Called on SIGTERM, SIGINT and SIGHUP, and on exit after an error.
     public func stop() {
         connect(reason: "detención")
+        removeFirmwareBand(reason: "detención")
         blockSleep(false)
     }
 
