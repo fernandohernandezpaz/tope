@@ -2,7 +2,13 @@
 
 Limitador de carga de batería para MacBook con Apple Silicon. Mantiene la batería entre un **piso** y un **tope** (75% y 80% por defecto) para reducir su desgaste cuando la Mac pasa mucho tiempo enchufada.
 
-Si el sistema soporta el límite de carga nativo de Apple y el tope es de 80% o más, `tope` usa ese límite. Si no, corta y reconecta el adaptador de corriente con la clave `CHIE` del chip SMC: al llegar al tope lo corta (la Mac funciona con batería) y al bajar al piso lo reconecta.
+`tope` elige el método al arrancar, en este orden:
+
+1. **Banda del firmware** (claves `bfD0`, `bfE0` y `bfF0` del chip SMC), si la Mac las tiene. `tope` programa el tope y el piso y el firmware mantiene la carga por su cuenta: con el cargador conectado la batería se queda fija en el tope (0 mA) y la Mac funciona con el cargador, sin cortar el adaptador. Funciona también dormida y con la tapa cerrada. Se comprobó en una Mac16,8 (M4 Pro) con macOS 26.7.3 el 2026-12-02. Si la banda no se puede escribir, `tope` pasa solo al ciclo con `CHIE`.
+2. **Límite nativo de Apple**, si el sistema lo soporta y el tope es de 80% o más.
+3. **Ciclo con `CHIE`:** corta y reconecta el adaptador de corriente. Al llegar al tope lo corta (la Mac funciona con batería) y al bajar al piso lo reconecta.
+
+`tope status` muestra el método en uso. Las secciones «Mientras la Mac duerme» y «Tapa cerrada» describen el ciclo con `CHIE`; con la banda del firmware no aplican.
 
 Está escrito en Swift, sin dependencias de terceros, y corre en segundo plano como LaunchDaemon desde el arranque.
 
@@ -27,7 +33,7 @@ sudo .build/release/tope install
 |---|---|
 | `tope status` | Muestra el porcentaje, la fuente de energía, `CHIE`, el método y los límites. No requiere sudo. |
 | `sudo tope set <tope> [piso]` | Guarda los límites y reinicia el daemon. Tope de 50 a 100; piso de 20 a tope − 1; si se omite, tope − 5. |
-| `sudo tope rescate` | Emergencia: deja el adaptador conectado (`CHIE = 00`) y el reposo del sistema activo (`SleepDisabled = 0`). |
+| `sudo tope rescate` | Emergencia: deja el adaptador conectado (`CHIE = 00`), quita la banda del firmware y deja el reposo del sistema activo (`SleepDisabled = 0`). |
 | `sudo tope calibrar` | Inicia una calibración (ver más abajo). Requiere el daemon instalado. |
 | `sudo tope calibrar cancelar` | Cancela la calibración en curso y vuelve al ciclo normal. |
 | `sudo tope tapa activar\|desactivar` | Activa o desactiva el modo de tapa cerrada (ver más abajo) y reinicia el daemon. Desactivado por defecto. |
@@ -46,6 +52,7 @@ Archivos:
 - Si falla una lectura o una escritura en medio del ciclo, el daemon intenta dejar `CHIE = 00` y lo registra.
 - Nunca deja el reposo del sistema desactivado fuera del modo de tapa cerrada (ver más abajo): lo restaura al arrancar, al detenerse, al salir del modo, en `rescate` y en `uninstall`.
 - Ante cualquier duda: `sudo tope rescate`.
+- La banda del firmware se quita al detener el daemon, en `rescate` y en `uninstall`, así que sin `tope` la Mac carga hasta 100% como siempre. Si el daemon muere de golpe, la banda sigue activa hasta que launchd lo relanza: la Mac sigue cargando hasta el tope, no más.
 - Si `CHIE` sobrevive a un reinicio: por medir (Tarea 8 del plan).
 
 ## Calibración
