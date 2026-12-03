@@ -1,6 +1,8 @@
 // Control loop of the daemon: start, periodic tick and stop.
 // Log messages are in Spanish: the log is what the user reads.
 
+import Foundation
+
 /// Apple's native charge limit.
 ///
 /// It is a protocol so the controller can be tested without PowerUI; the real
@@ -29,6 +31,9 @@ public enum TickReason: String, Sendable {
     case wake = "despertar"
 }
 
+/// Percentage at or below which the adapter is always reconnected.
+let hardFloor = 10
+
 /// Keeps the battery between floor and ceiling.
 ///
 /// It has no concurrency annotations: the daemon only uses it from the main
@@ -36,12 +41,17 @@ public enum TickReason: String, Sendable {
 public final class Controller {
     /// Method in use.
     public private(set) var method: Method = .chie
+    /// Calibration in progress, or `nil` in the normal cycle.
+    public private(set) var calibration: CalibrationState?
 
     private let config: Config
     private let chie: CHIEControl
     private let battery: BatterySource
     private let native: NativeLimitAccess
     private let logger: Logger
+    private let saveCalibration: (CalibrationState?) -> Void
+    private let blockSleep: (Bool) -> Void
+    private let now: () -> Date
 
     /// Creates the controller.
     ///
@@ -51,13 +61,25 @@ public final class Controller {
     ///   - battery: source of readings.
     ///   - native: Apple's native limit.
     ///   - logger: destination of the log messages.
+    ///   - calibration: calibration to resume, or `nil`.
+    ///   - saveCalibration: persists each phase change; receives `nil` when it ends.
+    ///   - blockSleep: keeps the Mac awake on inactivity (`true`) or lets it sleep (`false`).
+    ///   - now: clock, injectable for tests.
     public init(config: Config, chie: CHIEControl, battery: BatterySource,
-                native: NativeLimitAccess, logger: Logger) {
+                native: NativeLimitAccess, logger: Logger,
+                calibration: CalibrationState? = nil,
+                saveCalibration: @escaping (CalibrationState?) -> Void = { _ in },
+                blockSleep: @escaping (Bool) -> Void = { _ in },
+                now: @escaping () -> Date = Date.init) {
         self.config = config
         self.chie = chie
         self.battery = battery
         self.native = native
         self.logger = logger
+        self.calibration = calibration
+        self.saveCalibration = saveCalibration
+        self.blockSleep = blockSleep
+        self.now = now
     }
 
     /// Starts the daemon: leaves the adapter connected before anything else.
@@ -71,6 +93,21 @@ public final class Controller {
             logger.info("arranque: CHIE estaba en \(previous == .connected ? "00" : "08")")
         }
         connect(reason: "arranque")
+        applyMethod()
+        if let calibration {
+            // The discharge needs `CHIE`, so the native limit is removed while
+            // calibrating and set again when it ends.
+            if method == .native {
+                do { try native.remove() } catch { logger.error("no se pudo quitar el límite nativo: \(error)") }
+                method = .chie
+            }
+            blockSleep(true)
+            logger.info("calibración: fase \(calibration.phase.rawValue)")
+        }
+    }
+
+    /// Chooses the method and, if it is native, sets the limit (falling back to `CHIE`).
+    private func applyMethod() {
         method = chooseMethod(config: config, nativeSupported: native.isSupported)
         if method == .native {
             do {
@@ -125,6 +162,16 @@ public final class Controller {
     private func runCycle(reason: TickReason?) throws {
         let reading = try battery.read()
         let current = try chie.read()
+        // Hard floor: at 10% or less the adapter is always reconnected, in any
+        // mode, calibration included.
+        if reading.percentage <= hardFloor {
+            if current != .connected {
+                try chie.set(.connected)
+                logger.info("suelo duro: conectado a \(reading.percentage)%")
+            }
+            return
+        }
+        if try runCalibration(percentage: reading.percentage, current: current) { return }
         let wanted = decide(percentage: reading.percentage, config: config, current: current)
         if wanted != current {
             try chie.set(wanted)
@@ -141,11 +188,39 @@ public final class Controller {
         }
     }
 
-    /// Stops the daemon leaving the adapter connected.
+    /// Advances the calibration, if there is one, and sets the adapter its phase needs.
+    ///
+    /// - Returns: `true` if the calibration is still active, so the normal cycle
+    ///   (which would reconnect at the floor) must not run in this tick.
+    private func runCalibration(percentage: Int, current: AdapterState) throws -> Bool {
+        guard let calibration else { return false }
+        let next = calibration.next(percentage: percentage, now: now())
+        if next != calibration {
+            self.calibration = next
+            saveCalibration(next)
+            if let next {
+                logger.info("calibración: fase \(next.phase.rawValue) a \(percentage)%")
+            }
+        }
+        guard let active = self.calibration else {
+            blockSleep(false)
+            logger.info("calibración terminada")
+            applyMethod()
+            // Back to the normal cycle in this same tick (with `CHIE`).
+            return method != .chie
+        }
+        if active.adapter != current {
+            try chie.set(active.adapter)
+        }
+        return true
+    }
+
+    /// Stops the daemon leaving the adapter connected and the sleep unblocked.
     ///
     /// - Important: Called on SIGTERM, SIGINT and SIGHUP, and on exit after an error.
     public func stop() {
         connect(reason: "detención")
+        blockSleep(false)
     }
 
     /// Writes `CHIE = 00` and logs the result.

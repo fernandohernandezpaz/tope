@@ -22,6 +22,10 @@ public enum Command: Equatable {
     case diagnostic(seconds: Int)
     /// Prints the list of subcommands (`ayuda`, or no arguments).
     case help
+    /// Starts a calibration (`calibrar`): 15% → 100% → one hour → normal cycle.
+    case calibrate
+    /// Cancels the calibration in progress (`calibrar cancelar`).
+    case cancelCalibration
 
     /// Whether the subcommand writes to the system and therefore requires root.
     ///
@@ -57,6 +61,8 @@ public enum Paths {
     public static let plist = "/Library/LaunchDaemons/io.github.fernandohernandezpaz.tope.plist"
     /// launchd label of the daemon.
     public static let label = "io.github.fernandohernandezpaz.tope"
+    /// State of the calibration in progress; it only exists while one runs.
+    public static let calibration = URL(fileURLWithPath: "/Library/Application Support/tope/calibracion.json")
 }
 
 /// Maximum number of seconds `diagnostico` can hold the cut.
@@ -84,6 +90,7 @@ public func parseCommand(_ args: [String]) throws -> Command {
     case "uninstall": return try noArguments(.uninstall)
     case "rescate": return try noArguments(.rescue)
     case "ayuda": return try noArguments(.help)
+    case "calibrar": return try parseCalibrate(rest)
     case "set": return try parseSet(rest)
     case "diagnostico": return try parseDiagnostic(rest)
     default: throw CommandError.unknown(name)
@@ -113,6 +120,15 @@ private func parseSet(_ rest: [String]) throws -> Command {
         throw CommandError.arguments("el piso debe estar entre 20 y el tope menos 1")
     }
     return .set(ceiling: ceiling, floor: floor)
+}
+
+/// Parses `calibrar` and `calibrar cancelar`.
+private func parseCalibrate(_ rest: [String]) throws -> Command {
+    switch rest {
+    case []: return .calibrate
+    case ["cancelar"]: return .cancelCalibration
+    default: throw CommandError.arguments("uso: tope calibrar [cancelar]")
+    }
 }
 
 /// Parses `diagnostico [segundos]`.

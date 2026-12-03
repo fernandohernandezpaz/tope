@@ -28,6 +28,8 @@ sudo .build/release/tope install
 | `tope status` | Muestra el porcentaje, la fuente de energía, `CHIE`, el método y los límites. No requiere sudo. |
 | `sudo tope set <tope> [piso]` | Guarda los límites y reinicia el daemon. Tope de 50 a 100; piso de 20 a tope − 1; si se omite, tope − 5. |
 | `sudo tope rescate` | Emergencia: deja el adaptador conectado (`CHIE = 00`). |
+| `sudo tope calibrar` | Inicia una calibración (ver más abajo). Requiere el daemon instalado. |
+| `sudo tope calibrar cancelar` | Cancela la calibración en curso y vuelve al ciclo normal. |
 | `sudo tope diagnostico [segundos]` | Corta el adaptador, comprueba que la Mac pasa a batería y lo reconecta. Mantiene el corte los segundos pedidos (de 0 a 120). Se niega a correr con el daemon cargado. |
 | `sudo tope uninstall` | Quita el daemon y el binario, y deja el adaptador conectado. Conserva la configuración y los logs. |
 | `tope ayuda` | Lista los comandos. |
@@ -44,6 +46,19 @@ Archivos:
 - Ante cualquier duda: `sudo tope rescate`.
 - Si `CHIE` sobrevive a un reinicio: por medir (Tarea 8 del plan).
 
+## Calibración
+
+`sudo tope calibrar` hace un ciclo completo de la batería para que macOS recalibre su estimación de carga:
+
+1. **Descarga:** corta el adaptador hasta que la batería llega a 15%.
+2. **Carga:** lo reconecta hasta llegar a 100%.
+3. **Espera:** se queda conectada una hora en 100%.
+4. **Fin:** vuelve sola al ciclo normal. Como está en 100%, corta, baja hasta el piso y desde ahí se mantiene entre piso y tope.
+
+Con uso normal, la descarga de 80% a 15% tarda unas 4 a 6 horas, y el ciclo completo, varias horas más. `tope status` muestra la fase en curso, y `sudo tope calibrar cancelar` la detiene.
+
+Mientras dura, la Mac no se duerme por inactividad: el daemon mantiene una aserción llamada `tope: calibracion` (visible con `pmset -g assertions`). **Cerrar la tapa sí la duerme**, y la calibración se pausa hasta que despierte. Si el daemon o la Mac se reinician, la calibración sigue desde la fase en que estaba. En cualquier modo, con 10% o menos el adaptador se reconecta siempre.
+
 ## Mientras la Mac duerme
 
 Dormida, `tope` no corre: solo actúa en los despertares breves que hace macOS, que con corriente llegan como mucho cada ~17,5 minutos.
@@ -54,7 +69,9 @@ Dormida, `tope` no corre: solo actúa en los despertares breves que hace macOS, 
 
 ## Tapa cerrada con monitor externo
 
-Con la tapa cerrada y un monitor externo, macOS duerme la Mac en cuanto `tope` corta el adaptador, porque cree que funciona con batería. Se comprobó en esta Mac el 2026-11-30. La regla para mantenerla despierta mientras está cortada se implementa en el Hito 5 del plan.
+- **Con el adaptador cortado**, cerrar la tapa duerme la Mac, haya monitor externo o no: para macOS funciona con batería. Se comprobó en esta Mac el 2026-11-30 y el 2026-12-01.
+- **Si todavía carga** al cerrar la tapa y hay un monitor conectado, macOS la deja despierta en el monitor hasta que llega al tope. Entonces `tope` corta el adaptador y la Mac se duerme.
+- Mantenerla despierta con la tapa cerrada y el adaptador cortado será un modo opcional, que se activará con `sudo tope tapa activar` (Hito 5).
 
 ## Desinstalar
 

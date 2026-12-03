@@ -42,3 +42,10 @@ import Testing
     #expect(try parseCommand(["install"]) == .install)
     #expect(try parseCommand(["uninstall"]) == .uninstall)
 }
+
+@Test func parseCalibrate() throws {
+    #expect(try parseCommand(["calibrar"]) == .calibrate)
+    #expect(try parseCommand(["calibrar", "cancelar"]) == .cancelCalibration)
+    #expect(throws: CommandError.self) { try parseCommand(["calibrar", "x"]) }
+    #expect(Command.calibrate.requiresRoot && Command.cancelCalibration.requiresRoot)
+}

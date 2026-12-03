@@ -102,3 +102,68 @@ func rig(chie: UInt8 = 0x00, percentage: Int = 78, config: Config = .default,
     low.controller.tick(reason: .sleep)
     #expect(low.smc.writes.isEmpty)
 }
+
+@Test func hardFloorReconnectsAt10() {
+    let r = rig(chie: 0x08, percentage: 10, config: Config(ceiling: 80, floor: 75))
+    r.controller.tick()
+    #expect(r.smc.writes.map(\.bytes) == [[0x00]])
+    #expect(r.logger.infos.contains { $0.contains("suelo") })
+}
+
+/// Controller with a calibration in progress, a fake clock and recorders for
+/// what it saves and for the sleep assertion.
+final class CalibrationRig {
+    let smc: FakeSMC
+    let battery: FakeBattery
+    let logger = FakeLogger()
+    var saved: [CalibrationState?] = []
+    var sleepBlocked: [Bool] = []
+    var now = t0
+    var controller: Controller!
+
+    init(phase: CalibrationPhase, chie: UInt8, percentage: Int) {
+        smc = FakeSMC(keys: ["CHIE": [chie]])
+        battery = FakeBattery(percentage: percentage)
+        controller = Controller(
+            config: .default, chie: CHIEControl(smc: smc), battery: battery,
+            native: FakeNativeLimit(), logger: logger,
+            calibration: CalibrationState(phase: phase, since: t0),
+            saveCalibration: { [unowned self] in self.saved.append($0) },
+            blockSleep: { [unowned self] in self.sleepBlocked.append($0) },
+            now: { [unowned self] in self.now })
+    }
+}
+
+@Test func calibrationDischargeCutsOffAndBlocksSleep() {
+    let r = CalibrationRig(phase: .discharge, chie: 0x00, percentage: 60)
+    r.controller.start()
+    r.controller.tick()
+    #expect(r.smc.writes.map(\.bytes) == [[0x00], [0x08]])
+    #expect(r.sleepBlocked == [true])
+}
+
+@Test func calibrationIgnoresFloorWhileDischarging() {
+    let r = CalibrationRig(phase: .discharge, chie: 0x08, percentage: 70)
+    r.controller.tick()
+    #expect(r.smc.writes.isEmpty)
+}
+
+@Test func calibrationCompleteReturnsToCycle() {
+    let r = CalibrationRig(phase: .discharge, chie: 0x08, percentage: 15)
+    r.controller.tick()
+    #expect(r.smc.keys["CHIE"] == [0x00])
+    #expect(r.controller.calibration?.phase == .charge)
+
+    r.battery.percentage = 100
+    r.now = t0.addingTimeInterval(7200)
+    r.controller.tick()
+    #expect(r.controller.calibration == CalibrationState(phase: .hold, since: r.now))
+
+    r.now = r.now.addingTimeInterval(3600)
+    r.controller.tick()
+    #expect(r.controller.calibration == nil)
+    #expect(r.saved.last! == nil)
+    #expect(r.sleepBlocked.last == false)
+    #expect(r.smc.keys["CHIE"] == [0x08])
+    #expect(r.logger.infos.contains("calibración terminada"))
+}
