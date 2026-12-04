@@ -14,7 +14,7 @@ import Foundation
 public func daemonPlist() -> Data {
     let plist: [String: Any] = [
         "Label": Paths.label,
-        "ProgramArguments": [Paths.binary, "daemon"],
+        "ProgramArguments": [Paths.binary, "servicio"],
         "RunAtLoad": true,
         "KeepAlive": true,
         "ThrottleInterval": 5,

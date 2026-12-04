@@ -8,7 +8,7 @@ import Testing
     let plist = try #require(
         PropertyListSerialization.propertyList(from: daemonPlist(), format: nil) as? [String: Any])
     #expect(plist["Label"] as? String == "io.github.fernandohernandezpaz.tope")
-    #expect(plist["ProgramArguments"] as? [String] == ["/usr/local/bin/tope", "daemon"])
+    #expect(plist["ProgramArguments"] as? [String] == ["/usr/local/bin/tope", "servicio"])
     #expect(plist["RunAtLoad"] as? Bool == true)
     #expect(plist["KeepAlive"] as? Bool == true)
     #expect(plist["ThrottleInterval"] as? Int == 5)
