@@ -19,6 +19,8 @@ public enum Command: Equatable {
     /// Stops the daemon until `iniciar` or the next boot (`detener`), leaving
     /// `CHIE = 00`, no firmware band and the system sleep enabled.
     case stop
+    /// Starts the installed daemon again after `detener` (`iniciar`).
+    case start
     /// Emergency (`rescate`): sets `CHIE = 00` and restores the system sleep.
     case rescue
     /// Yes/no gate (`diagnostico`): cuts off, confirms the switch to battery and
@@ -106,6 +108,7 @@ public func parseCommand(_ args: [String]) throws -> Command {
     case "desinstalar", "uninstall": return try noArguments(.uninstall)
     case "rescate": return try noArguments(.rescue)
     case "detener": return try noArguments(.stop)
+    case "iniciar": return try noArguments(.start)
     case "ayuda": return try noArguments(.help)
     case "calibrar": return try parseCalibrate(rest)
     case "tapa": return try parseClosedLid(rest)

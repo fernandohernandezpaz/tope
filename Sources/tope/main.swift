@@ -178,8 +178,9 @@ func printHelp() {
                                     objetivo (por defecto, el tope) y vuelve al ciclo
       sudo tope descargar cancelar  cancela la descarga en curso
       sudo tope instalar            instala el binario y el servicio
-      sudo tope detener             detiene el servicio hasta reiniciar la Mac
+      sudo tope detener             detiene el servicio hasta «iniciar» o reiniciar
                                     y deja el adaptador conectado
+      sudo tope iniciar             vuelve a arrancar el servicio detenido
       sudo tope desinstalar         quita el servicio y deja el adaptador conectado
       sudo tope rescate             emergencia: deja el adaptador conectado (CHIE = 00),
                                     quita la banda del firmware y deja el reposo activo
@@ -363,7 +364,24 @@ func stopDaemon() {
     removeFirmwareBand(smc: smc)
     restoreSystemSleep()
     printCHIE(chie)
-    print("Sin tope, la Mac carga hasta 100%. Vuelve a arrancar al reiniciar la Mac")
+    print("Sin tope, la Mac carga hasta 100%. Vuelve con «sudo tope iniciar» o al reiniciar la Mac")
+}
+
+/// Starts the installed daemon again, for example after `detener`.
+func startDaemon() {
+    guard FileManager.default.fileExists(atPath: Paths.plist) else {
+        printError("tope: el servicio no está instalado; instálalo con «sudo tope instalar»")
+        exit(1)
+    }
+    if daemonLoaded() {
+        print("El servicio ya estaba en marcha")
+        return
+    }
+    guard run("/bin/launchctl", ["bootstrap", "system", Paths.plist]) == 0 else {
+        printError("tope: launchd no pudo arrancar el servicio")
+        exit(1)
+    }
+    print("Servicio en marcha (\(Paths.label))")
 }
 
 /// Removes the LaunchDaemon and the binary, leaving the adapter connected and
@@ -649,6 +667,9 @@ case .uninstall:
 
 case .stop:
     stopDaemon()
+
+case .start:
+    startDaemon()
 
 case .calibrate:
     startCalibration()

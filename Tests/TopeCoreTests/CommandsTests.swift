@@ -16,6 +16,11 @@ import Testing
     #expect(throws: CommandError.self) { try parseCommand(["detener", "ya"]) }
 }
 
+@Test func parseStart() throws {
+    #expect(try parseCommand(["iniciar"]) == .start)
+    #expect(throws: CommandError.self) { try parseCommand(["iniciar", "ya"]) }
+}
+
 @Test func parseSet() throws {
     #expect(try parseCommand(["set", "85"]) == .set(ceiling: 85, floor: nil))
     #expect(try parseCommand(["set", "85", "78"]) == .set(ceiling: 85, floor: 78))
@@ -40,7 +45,7 @@ import Testing
 
 @Test func onlyStatusAndHelpRunWithoutRoot() throws {
     let all: [Command] = [.daemon, .status, .set(ceiling: 80, floor: nil), .install,
-                          .uninstall, .stop, .rescue, .diagnostic(seconds: 0), .help,
+                          .uninstall, .stop, .start, .rescue, .diagnostic(seconds: 0), .help,
                           .closedLid(enabled: true)]
     #expect(all.filter { !$0.requiresRoot } == [.status, .help])
     #expect(try parseCommand(["daemon"]) == .daemon)
