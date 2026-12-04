@@ -178,6 +178,8 @@ func printHelp() {
                                     objetivo (por defecto, el tope) y vuelve al ciclo
       sudo tope descargar cancelar  cancela la descarga en curso
       sudo tope instalar            instala el binario y el servicio
+      sudo tope detener             detiene el servicio hasta reiniciar la Mac
+                                    y deja el adaptador conectado
       sudo tope desinstalar         quita el servicio y deja el adaptador conectado
       sudo tope rescate             emergencia: deja el adaptador conectado (CHIE = 00),
                                     quita la banda del firmware y deja el reposo activo
@@ -333,6 +335,35 @@ func install() {
         printError("tope: la instalación falló: \(error)")
         exit(1)
     }
+}
+
+/// Stops the daemon without uninstalling it. launchd starts it again with
+/// `iniciar` or at the next boot. Leaves the adapter connected, no firmware
+/// band and the system sleep enabled, as `rescate` does.
+func stopDaemon() {
+    if daemonLoaded() {
+        // On SIGTERM the daemon itself writes `CHIE = 00` and removes the band.
+        run("/bin/launchctl", ["bootout", "system/\(Paths.label)"])
+        guard waitUntil(timeout: 10, { !daemonLoaded() }) else {
+            printError("tope: el servicio no terminó de detenerse; vuelve a ejecutar «sudo tope detener»")
+            exit(1)
+        }
+        print("Servicio detenido")
+    } else {
+        print("El servicio ya estaba detenido")
+    }
+    // Written again directly, in case the daemon could not do it.
+    let smc = openSMC()
+    let chie = CHIEControl(smc: smc)
+    do {
+        try chie.set(.connected)
+    } catch {
+        printError("tope: no se pudo escribir CHIE = 00: \(error)")
+    }
+    removeFirmwareBand(smc: smc)
+    restoreSystemSleep()
+    printCHIE(chie)
+    print("Sin tope, la Mac carga hasta 100%. Vuelve a arrancar al reiniciar la Mac")
 }
 
 /// Removes the LaunchDaemon and the binary, leaving the adapter connected and
@@ -616,6 +647,9 @@ case .install:
 case .uninstall:
     uninstall()
 
+case .stop:
+    stopDaemon()
+
 case .calibrate:
     startCalibration()
 
@@ -634,8 +668,7 @@ case .cancelDischarge:
 case .diagnostic(let seconds):
     // The daemon and the diagnostic must not write `CHIE` at the same time.
     if daemonLoaded() {
-        printError("tope: el servicio está cargado; detenlo antes con "
-                   + "«sudo launchctl bootout system/\(Paths.label)»")
+        printError("tope: el servicio está cargado; detenlo antes con «sudo tope detener»")
         exit(1)
     }
     // While it runs, neither Ctrl-C nor closing the terminal can interrupt it:
