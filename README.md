@@ -104,7 +104,8 @@ sudo .build/release/tope instalar
 | `sudo tope calibrar cancelar` | Cancela la calibración en curso y vuelve al ciclo normal. |
 | `sudo tope tapa activar\|desactivar` | Activa o desactiva el modo de tapa cerrada (ver más abajo) y reinicia el servicio. Desactivado por defecto. |
 | `sudo tope diagnostico [segundos]` | Corta el adaptador, comprueba que la Mac pasa a batería y lo reconecta. Mantiene el corte los segundos pedidos (de 0 a 120). Se niega a correr con el servicio cargado. |
-| `sudo tope detener` | Detiene el servicio sin desinstalarlo: deja el adaptador conectado, quita la banda del firmware y deja el reposo activo. Sin `tope`, la Mac carga hasta 100%. Vuelve a arrancar al reiniciar la Mac. Una descarga o calibración en curso se retoma al volver a arrancar. |
+| `sudo tope detener` | Detiene el servicio sin desinstalarlo: deja el adaptador conectado, quita la banda del firmware y deja el reposo activo. Sin `tope`, la Mac carga hasta 100%. Vuelve a arrancar con `sudo tope iniciar` o al reiniciar la Mac. Una descarga o calibración en curso se retoma al volver a arrancar. |
+| `sudo tope iniciar` | Vuelve a arrancar el servicio instalado, por ejemplo tras `detener`. |
 | `sudo tope desinstalar` | Quita el servicio y el binario, y deja el adaptador conectado y el reposo activo. Conserva la configuración y los logs. |
 | `tope ayuda` | Lista los comandos. |
 
