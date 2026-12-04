@@ -43,6 +43,8 @@ public final class Controller {
     public private(set) var method: Method = .chie
     /// Calibration in progress, or `nil` in the normal cycle.
     public private(set) var calibration: CalibrationState?
+    /// Forced discharge in progress, or `nil` if there is none.
+    public private(set) var discharge: DischargeState?
     /// Whether the daemon must also run the cycle every 2 s.
     ///
     /// `true` while the closed-lid mode is enabled and the adapter is cut off
@@ -57,6 +59,7 @@ public final class Controller {
     private let native: NativeLimitAccess
     private let logger: Logger
     private let saveCalibration: (CalibrationState?) -> Void
+    private let saveDischarge: (DischargeState?) -> Void
     private let blockSleep: (Bool) -> Void
     private let now: () -> Date
     private let environment: () -> Environment
@@ -91,6 +94,8 @@ public final class Controller {
     ///   - sleep: disables and restores the system sleep; `nil` turns the
     ///     closed-lid mode off.
     ///   - firmware: the firmware charge band; `nil` never uses it.
+    ///   - discharge: forced discharge to resume, or `nil`.
+    ///   - saveDischarge: persists the discharge; receives `nil` when it ends.
     public init(config: Config, chie: CHIEControl, battery: BatterySource,
                 native: NativeLimitAccess, logger: Logger,
                 calibration: CalibrationState? = nil,
@@ -102,7 +107,9 @@ public final class Controller {
                     Environment(lidClosed: false, externalDisplay: false, physicalCharger: false)
                 },
                 sleep: SleepControl? = nil,
-                firmware: FirmwareLimitAccess? = nil) {
+                firmware: FirmwareLimitAccess? = nil,
+                discharge: DischargeState? = nil,
+                saveDischarge: @escaping (DischargeState?) -> Void = { _ in }) {
         self.config = config
         self.chie = chie
         self.battery = battery
@@ -116,6 +123,8 @@ public final class Controller {
         self.sleep = sleep
         self.closedLidEnabled = closedLidEnabled
         self.firmware = firmware
+        self.discharge = discharge
+        self.saveDischarge = saveDischarge
     }
 
     /// Starts the daemon: leaves the adapter connected before anything else.
@@ -189,6 +198,7 @@ public final class Controller {
     public func tick(reason: TickReason? = nil) {
         if let reason { logState(reason) }
         defer { updateFastPoll() }
+        if runDischarge(reason: reason) { return }
         if method == .firmware {
             reconcileFirmwareBand()
             return
@@ -201,6 +211,42 @@ public final class Controller {
             logger.error("ciclo: \(error)")
             connect(reason: "ciclo tras error")
         }
+    }
+
+    /// Runs the forced discharge, if there is one and no calibration is active.
+    ///
+    /// Keeps the adapter cut off until the battery reaches the target, whatever
+    /// the method: the firmware band and the native limit only stop charging.
+    /// Before sleeping it reconnects, so the Mac never sleeps cut off; the next
+    /// wake cuts it off again.
+    ///
+    /// - Returns: `true` if the discharge is still active, so the method must
+    ///   not run in this tick.
+    private func runDischarge(reason: TickReason?) -> Bool {
+        guard let discharge, calibration == nil else { return false }
+        do {
+            let reading = try battery.read()
+            let current = try chie.read()
+            if discharge.finished(percentage: reading.percentage) {
+                if current != .connected { try chie.set(.connected) }
+                self.discharge = nil
+                saveDischarge(nil)
+                logger.info("descarga terminada a \(reading.percentage)%")
+                return false
+            }
+            if sleepDisabled { try restoreSleep() }
+            let wanted: AdapterState = reason == .sleep ? .connected : .cutOff
+            if wanted != current {
+                try chie.set(wanted)
+                logger.info(wanted == .cutOff
+                    ? "descarga: cortado a \(reading.percentage)%, objetivo \(discharge.target)%"
+                    : "descarga: conectado para dormir a \(reading.percentage)%")
+            }
+        } catch {
+            logger.error("descarga: \(error)")
+            connect(reason: "descarga tras error")
+        }
+        return true
     }
 
     /// Rewrites the firmware band if it is no longer the configured one.

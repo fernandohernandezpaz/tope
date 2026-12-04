@@ -92,7 +92,7 @@ func restartDaemon() {
 func printStatus() {
     if let reading = try? IOPSBattery().read() {
         print("Batería: \(reading.percentage)%")
-        print("Fuente: \(reading.onBattery ? "batería" : "corriente (AC)")")
+        print("Fuente: \(reading.onBattery ? "batería" : "corriente")")
         print("Cargador: \(reading.chargerConnected ? "conectado" : "no detectado")")
     } else {
         print("Batería: no se pudo leer")
@@ -119,10 +119,13 @@ func printStatus() {
     print("Tope: \(config.ceiling)%, piso: \(config.floor)%"
           + (problem == nil ? "" : " (valores por defecto: no hay un config.json válido)"))
     print("Tapa cerrada: \(config.closedLid ? "activada" : "desactivada")")
-    print("Daemon: \(daemonLoaded() ? "cargado" : "no cargado")")
+    print("Servicio: \(daemonLoaded() ? "cargado" : "no cargado")")
     if let calibration = CalibrationState.load(from: Paths.calibration) {
         let time = calibration.since.formatted(date: .abbreviated, time: .shortened)
         print("Calibración: \(calibration.phase.rawValue) desde \(time)")
+    }
+    if let discharge = DischargeState.load(from: Paths.discharge) {
+        print("Descarga: en curso hasta \(discharge.target)%")
     }
 }
 
@@ -135,7 +138,7 @@ func saveLimits(ceiling: Int, floor: Int?) {
         print("Guardado: tope \(config.ceiling)%, piso \(config.floor)%")
         if daemonLoaded() {
             restartDaemon()
-            print("Daemon reiniciado con la configuración nueva")
+            print("Servicio reiniciado con la configuración nueva")
         }
     } catch {
         printError("tope: no se pudo guardar la configuración: \(error)")
@@ -153,7 +156,7 @@ func saveClosedLid(_ enabled: Bool) {
         print("Tapa cerrada: \(enabled ? "activada" : "desactivada")")
         if daemonLoaded() {
             restartDaemon()
-            print("Daemon reiniciado con la configuración nueva")
+            print("Servicio reiniciado con la configuración nueva")
         }
     } catch {
         printError("tope: no se pudo guardar la configuración: \(error)")
@@ -167,11 +170,15 @@ func printHelp() {
     tope: mantiene la batería entre un piso y un tope.
 
     Comandos:
-      tope status                   muestra batería, CHIE, método y límites
-      sudo tope set <tope> [piso]   guarda los límites (tope 50–100, piso 20–tope−1;
+      tope estado                   muestra batería, CHIE, método y límites
+      sudo tope fijar <tope> [piso] guarda los límites (tope 50–100, piso 20–tope−1;
                                     por defecto, piso = tope − 5)
-      sudo tope install             instala el binario y el daemon
-      sudo tope uninstall           quita el daemon y deja el adaptador conectado
+      sudo tope descargar [objetivo]
+                                    corta el adaptador hasta que la batería baje al
+                                    objetivo (por defecto, el tope) y vuelve al ciclo
+      sudo tope descargar cancelar  cancela la descarga en curso
+      sudo tope instalar            instala el binario y el servicio
+      sudo tope desinstalar         quita el servicio y deja el adaptador conectado
       sudo tope rescate             emergencia: deja el adaptador conectado (CHIE = 00),
                                     quita la banda del firmware y deja el reposo activo
       sudo tope calibrar            calibra: 15% → 100% → una hora en 100% → ciclo normal
@@ -181,7 +188,7 @@ func printHelp() {
                                     y un monitor (desactivado por defecto)
       sudo tope diagnostico [s]     corta y reconecta el adaptador para probarlo;
                                     mantiene el corte s segundos (0–120)
-      tope daemon                   bucle de control (lo lanza launchd)
+      tope servicio                 bucle de control (lo lanza launchd)
       tope ayuda                    muestra esta ayuda
     """)
 }
@@ -192,7 +199,7 @@ func printHelp() {
 /// which runs it.
 func startCalibration() {
     guard daemonLoaded() else {
-        printError("tope: instala el daemon primero (sudo tope install)")
+        printError("tope: instala el servicio primero (sudo tope instalar)")
         exit(1)
     }
     if let current = CalibrationState.load(from: Paths.calibration) {
@@ -216,6 +223,50 @@ func cancelCalibration() {
     print("Calibración cancelada; sigue el ciclo normal")
 }
 
+// MARK: - Forced discharge
+
+/// Starts a forced discharge: saves the target and restarts the daemon, which
+/// keeps the adapter cut off until the battery drops to it.
+///
+/// - Parameter target: percentage to reach; `nil` uses the configured ceiling.
+func startDischarge(target: Int?) {
+    guard daemonLoaded() else {
+        printError("tope: instala el servicio primero (sudo tope instalar)")
+        exit(1)
+    }
+    if let calibration = CalibrationState.load(from: Paths.calibration) {
+        printError("tope: hay una calibración en curso (fase \(calibration.phase.rawValue)); "
+                   + "cancélala antes con «sudo tope calibrar cancelar»")
+        exit(1)
+    }
+    let target = target ?? Config.load(from: Paths.config).config.ceiling
+    guard let reading = try? IOPSBattery().read() else {
+        printError("tope: no se pudo leer la batería")
+        exit(1)
+    }
+    guard reading.percentage > target else {
+        print("La batería ya está en \(reading.percentage)%, no hace falta descargar hasta \(target)%")
+        exit(0)
+    }
+    do {
+        try DischargeState(target: target).save(to: Paths.discharge)
+    } catch {
+        printError("tope: no se pudo guardar la descarga: \(error)")
+        exit(1)
+    }
+    restartDaemon()
+    print("Descarga iniciada: de \(reading.percentage)% a \(target)% con el adaptador cortado")
+    print("La Mac funciona con la batería aunque el cargador siga conectado; "
+          + "al llegar a \(target)% vuelve el ciclo normal")
+}
+
+/// Cancels the forced discharge and restarts the daemon if it is loaded.
+func cancelDischarge() {
+    DischargeState.delete(at: Paths.discharge)
+    if daemonLoaded() { restartDaemon() }
+    print("Descarga cancelada; sigue el ciclo normal")
+}
+
 // MARK: - Install and uninstall
 
 /// Installs the binary and the LaunchDaemon, and starts it.
@@ -236,10 +287,10 @@ func install() {
             // `bootout` returns before launchd removes the service; the
             // `bootstrap` below fails until it is gone.
             guard waitUntil(timeout: 10, { !daemonLoaded() }) else {
-                printError("tope: el daemon anterior no terminó de detenerse; vuelve a ejecutar install")
+                printError("tope: el servicio anterior no terminó de detenerse; vuelve a ejecutar «sudo tope instalar»")
                 exit(1)
             }
-            print("Daemon anterior detenido")
+            print("Servicio anterior detenido")
         }
 
         // `Bundle.main.executableURL` is absolute; `CommandLine.arguments[0]` may be relative.
@@ -277,7 +328,7 @@ func install() {
         guard run("/bin/launchctl", ["bootstrap", "system", plist.path]) == 0 else {
             throw CocoaError(.executableLoad)
         }
-        print("Daemon instalado y en marcha (\(Paths.label))")
+        print("Servicio instalado y en marcha (\(Paths.label))")
     } catch {
         printError("tope: la instalación falló: \(error)")
         exit(1)
@@ -291,7 +342,7 @@ func uninstall() {
     if daemonLoaded() {
         // On SIGTERM the daemon itself writes `CHIE = 00`.
         run("/bin/launchctl", ["bootout", "system/\(Paths.label)"])
-        print("Daemon detenido")
+        print("Servicio detenido")
     }
     // Written again directly, in case the daemon could not do it.
     let smc = openSMC()
@@ -312,7 +363,7 @@ func uninstall() {
             printError("tope: no se pudo quitar el límite nativo: \(error)")
         }
     }
-    for path in [Paths.plist, Paths.binary, Paths.calibration.path] where FileManager.default.fileExists(atPath: path) {
+    for path in [Paths.plist, Paths.binary, Paths.calibration.path, Paths.discharge.path] where FileManager.default.fileExists(atPath: path) {
         do {
             try FileManager.default.removeItem(atPath: path)
             print("Borrado \(path)")
@@ -446,7 +497,19 @@ func runDaemon() -> Never {
         now: Date.init,
         environment: readEnvironment,
         sleep: PmsetSleep(),
-        firmware: SMCFirmwareLimit(smc: smc))
+        firmware: SMCFirmwareLimit(smc: smc),
+        discharge: DischargeState.load(from: Paths.discharge),
+        saveDischarge: { state in
+            guard let state else {
+                DischargeState.delete(at: Paths.discharge)
+                return
+            }
+            do {
+                try state.save(to: Paths.discharge)
+            } catch {
+                log.error("no se pudo guardar la descarga: \(error)")
+            }
+        })
     daemonController = controller
     controller.start()
 
@@ -562,10 +625,16 @@ case .cancelCalibration:
 case .closedLid(let enabled):
     saveClosedLid(enabled)
 
+case .discharge(let target):
+    startDischarge(target: target)
+
+case .cancelDischarge:
+    cancelDischarge()
+
 case .diagnostic(let seconds):
     // The daemon and the diagnostic must not write `CHIE` at the same time.
     if daemonLoaded() {
-        printError("tope: el daemon está cargado; detenlo antes con "
+        printError("tope: el servicio está cargado; detenlo antes con "
                    + "«sudo launchctl bootout system/\(Paths.label)»")
         exit(1)
     }
@@ -580,11 +649,13 @@ case .diagnostic(let seconds):
         chie: chie, battery: IOPSBattery(), hold: Double(seconds),
         wait: { Thread.sleep(forTimeInterval: $0) },
         print: { print($0) })
-    print(ok ? "PUERTA: OK" : "PUERTA: FALLA")
+    print(ok ? "PUERTA: FUNCIONA" : "PUERTA: FALLA")
     printCHIE(chie)
     exit(ok ? 0 : 2)
 
 case .rescue:
+    // Without this, a running daemon would cut the adapter off again.
+    DischargeState.delete(at: Paths.discharge)
     let smc = openSMC()
     let chie = CHIEControl(smc: smc)
     do {

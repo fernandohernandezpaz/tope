@@ -5,16 +5,16 @@ import Foundation
 
 /// A `tope` subcommand.
 public enum Command: Equatable {
-    /// Control loop (`daemon`); launchd runs it as root.
+    /// Control loop (`servicio`); launchd runs it as root.
     case daemon
-    /// Shows percentage, power source, `CHIE`, method and limits (`status`).
+    /// Shows percentage, power source, `CHIE`, method and limits (`estado`).
     case status
-    /// Saves the limits (`set <tope> [piso]`); `floor` is `nil` when omitted.
+    /// Saves the limits (`fijar <tope> [piso]`); `floor` is `nil` when omitted.
     case set(ceiling: Int, floor: Int?)
-    /// Installs the binary and the LaunchDaemon (`install`).
+    /// Installs the binary and the LaunchDaemon (`instalar`).
     case install
     /// Removes the LaunchDaemon and the binary, leaving `CHIE = 00` and the system
-    /// sleep enabled (`uninstall`).
+    /// sleep enabled (`desinstalar`).
     case uninstall
     /// Emergency (`rescate`): sets `CHIE = 00` and restores the system sleep.
     case rescue
@@ -29,6 +29,11 @@ public enum Command: Equatable {
     case cancelCalibration
     /// Enables or disables the optional closed-lid mode (`tapa activar|desactivar`).
     case closedLid(enabled: Bool)
+    /// Forced discharge (`descargar [objetivo]`): cuts the adapter off until the
+    /// battery drops to `target`; `nil` means the configured ceiling.
+    case discharge(target: Int?)
+    /// Cancels the forced discharge in progress (`descargar cancelar`).
+    case cancelDischarge
 
     /// Whether the subcommand writes to the system and therefore requires root.
     ///
@@ -66,6 +71,8 @@ public enum Paths {
     public static let label = "io.github.fernandohernandezpaz.tope"
     /// State of the calibration in progress; it only exists while one runs.
     public static let calibration = URL(fileURLWithPath: "/Library/Application Support/tope/calibracion.json")
+    /// State of the forced discharge in progress; it only exists while one runs.
+    public static let discharge = URL(fileURLWithPath: "/Library/Application Support/tope/descarga.json")
 }
 
 /// Maximum number of seconds `diagnostico` can hold the cut.
@@ -87,15 +94,19 @@ public func parseCommand(_ args: [String]) throws -> Command {
     }
 
     switch name {
-    case "daemon": return try noArguments(.daemon)
-    case "status": return try noArguments(.status)
-    case "install": return try noArguments(.install)
-    case "uninstall": return try noArguments(.uninstall)
+    // The English names (`daemon`, `status`, `set`, `install`, `uninstall`) are
+    // hidden aliases: a LaunchDaemon installed by an older version still runs
+    // `tope daemon`, and old habits keep working.
+    case "servicio", "daemon": return try noArguments(.daemon)
+    case "estado", "status": return try noArguments(.status)
+    case "instalar", "install": return try noArguments(.install)
+    case "desinstalar", "uninstall": return try noArguments(.uninstall)
     case "rescate": return try noArguments(.rescue)
     case "ayuda": return try noArguments(.help)
     case "calibrar": return try parseCalibrate(rest)
     case "tapa": return try parseClosedLid(rest)
-    case "set": return try parseSet(rest)
+    case "fijar", "set": return try parseSet(rest)
+    case "descargar": return try parseDischarge(rest)
     case "diagnostico": return try parseDiagnostic(rest)
     default: throw CommandError.unknown(name)
     }
@@ -104,7 +115,7 @@ public func parseCommand(_ args: [String]) throws -> Command {
 /// Parses `set <tope> [piso]` and validates it with `Config.make`.
 private func parseSet(_ rest: [String]) throws -> Command {
     guard (1...2).contains(rest.count) else {
-        throw CommandError.arguments("uso: tope set <tope> [piso]")
+        throw CommandError.arguments("uso: tope fijar <tope> [piso]")
     }
     guard let ceiling = Int(rest[0]) else {
         throw CommandError.arguments("el tope debe ser un número entero")
@@ -155,4 +166,20 @@ private func parseDiagnostic(_ rest: [String]) throws -> Command {
             "los segundos deben ser un entero de 0 a \(maxDiagnosticSeconds)")
     }
     return .diagnostic(seconds: seconds)
+}
+
+/// Parses `descargar`, `descargar <objetivo>` and `descargar cancelar`.
+private func parseDischarge(_ rest: [String]) throws -> Command {
+    switch rest {
+    case []: return .discharge(target: nil)
+    case ["cancelar"]: return .cancelDischarge
+    case let args where args.count == 1:
+        let range = DischargeState.minimumTarget...DischargeState.maximumTarget
+        guard let target = Int(args[0]), range.contains(target) else {
+            throw CommandError.arguments(
+                "el objetivo debe ser un entero de \(range.lowerBound) a \(range.upperBound)")
+        }
+        return .discharge(target: target)
+    default: throw CommandError.arguments("uso: tope descargar [objetivo|cancelar]")
+    }
 }

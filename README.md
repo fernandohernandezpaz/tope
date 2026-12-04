@@ -8,7 +8,7 @@ Limitador de carga de batería para MacBook con Apple Silicon. Mantiene la bater
 2. **Límite nativo de Apple**, si el sistema lo soporta y el tope es de 80% o más.
 3. **Ciclo con `CHIE`:** corta y reconecta el adaptador de corriente. Al llegar al tope lo corta (la Mac funciona con batería) y al bajar al piso lo reconecta.
 
-`tope status` muestra el método en uso. Las secciones «Mientras la Mac duerme» y «Tapa cerrada» describen el ciclo con `CHIE`; con la banda del firmware no aplican.
+`tope estado` muestra el método en uso. Las secciones «Mientras la Mac duerme» y «Tapa cerrada» describen el ciclo con `CHIE`; con la banda del firmware no aplican.
 
 Está escrito en Swift, sin dependencias de terceros, y corre en segundo plano como LaunchDaemon desde el arranque.
 
@@ -31,7 +31,7 @@ Las baterías de iones de litio se desgastan más rápido cuando pasan mucho tie
 - Las Command Line Tools de Xcode (`xcode-select --install`). No hace falta Xcode.
 - Git, para clonar el repositorio (viene con las Command Line Tools).
 - Una cuenta de administrador (la instalación usa `sudo`).
-- Que `battery` (actuallymentor) no esté instalado: los dos escribirían `CHIE` a la vez. `tope install` lo comprueba.
+- Que `battery` (actuallymentor) no esté instalado: los dos escribirían `CHIE` a la vez. `tope instalar` lo comprueba.
 
 ## Instalación
 
@@ -54,7 +54,7 @@ Las baterías de iones de litio se desgastan más rápido cuando pasan mucho tie
    swift build -c release
    ```
 
-4. (Opcional, recomendado) Comprueba que tu Mac admite el corte del adaptador antes de instalar el daemon:
+4. (Opcional, recomendado) Comprueba que tu Mac admite el corte del adaptador antes de instalar el servicio:
 
    ```bash
    sudo .build/release/tope diagnostico 5
@@ -63,21 +63,21 @@ Las baterías de iones de litio se desgastan más rápido cuando pasan mucho tie
 5. Instala:
 
    ```bash
-   sudo .build/release/tope install
+   sudo .build/release/tope instalar
    ```
 
-   `install` copia el binario a `/usr/local/bin/tope`, lo firma ad hoc, crea la configuración (80/75) si no existe y carga el LaunchDaemon `io.github.fernandohernandezpaz.tope`. macOS avisará de un ítem en segundo plano nuevo. Si se desactiva en **Ajustes del Sistema → General → Ítems de inicio**, `tope` deja de correr.
+   `instalar` copia el binario a `/usr/local/bin/tope`, lo firma ad hoc, crea la configuración (80/75) si no existe y carga el LaunchDaemon `io.github.fernandohernandezpaz.tope`. macOS avisará de un ítem en segundo plano nuevo. Si se desactiva en **Ajustes del Sistema → General → Ítems de inicio**, `tope` deja de correr.
 
 6. Verifica que está funcionando:
 
    ```bash
-   tope status
+   tope estado
    ```
 
 7. (Opcional) Cambia los límites, por ejemplo a tope 85 y piso 80:
 
    ```bash
-   sudo tope set 85 80
+   sudo tope fijar 85 80
    ```
 
 ### Actualizar
@@ -86,37 +86,40 @@ Las baterías de iones de litio se desgastan más rápido cuando pasan mucho tie
 cd tope
 git pull
 swift build -c release
-sudo .build/release/tope install
+sudo .build/release/tope instalar
 ```
 
-`install` reemplaza el binario y recarga el daemon. La configuración existente se conserva.
+`instalar` reemplaza el binario y recarga el servicio. La configuración existente se conserva.
 
 ## Uso
 
 | Comando | Qué hace |
 |---|---|
-| `tope status` | Muestra el porcentaje, la fuente de energía, `CHIE`, el método y los límites. No requiere sudo. |
-| `sudo tope set <tope> [piso]` | Guarda los límites y reinicia el daemon. Tope de 50 a 100; piso de 20 a tope − 1; si se omite, tope − 5. |
+| `tope estado` | Muestra el porcentaje, la fuente de energía, `CHIE`, el método y los límites. No requiere sudo. |
+| `sudo tope fijar <tope> [piso]` | Guarda los límites y reinicia el servicio. Tope de 50 a 100; piso de 20 a tope − 1; si se omite, tope − 5. |
+| `sudo tope descargar [objetivo]` | Corta el adaptador hasta que la batería baje al objetivo (por defecto, el tope) y vuelve al ciclo normal. Sirve cuando la batería quedó por encima del tope: la banda del firmware y el límite nativo solo dejan de cargar, no descargan. Requiere el servicio instalado. |
+| `sudo tope descargar cancelar` | Cancela la descarga en curso. |
 | `sudo tope rescate` | Emergencia: deja el adaptador conectado (`CHIE = 00`), quita la banda del firmware y deja el reposo del sistema activo (`SleepDisabled = 0`). |
-| `sudo tope calibrar` | Inicia una calibración (ver más abajo). Requiere el daemon instalado. |
+| `sudo tope calibrar` | Inicia una calibración (ver más abajo). Requiere el servicio instalado. |
 | `sudo tope calibrar cancelar` | Cancela la calibración en curso y vuelve al ciclo normal. |
-| `sudo tope tapa activar\|desactivar` | Activa o desactiva el modo de tapa cerrada (ver más abajo) y reinicia el daemon. Desactivado por defecto. |
-| `sudo tope diagnostico [segundos]` | Corta el adaptador, comprueba que la Mac pasa a batería y lo reconecta. Mantiene el corte los segundos pedidos (de 0 a 120). Se niega a correr con el daemon cargado. |
-| `sudo tope uninstall` | Quita el daemon y el binario, y deja el adaptador conectado y el reposo activo. Conserva la configuración y los logs. |
+| `sudo tope tapa activar\|desactivar` | Activa o desactiva el modo de tapa cerrada (ver más abajo) y reinicia el servicio. Desactivado por defecto. |
+| `sudo tope diagnostico [segundos]` | Corta el adaptador, comprueba que la Mac pasa a batería y lo reconecta. Mantiene el corte los segundos pedidos (de 0 a 120). Se niega a correr con el servicio cargado. |
+| `sudo tope desinstalar` | Quita el servicio y el binario, y deja el adaptador conectado y el reposo activo. Conserva la configuración y los logs. |
 | `tope ayuda` | Lista los comandos. |
 
 Archivos:
 - Configuración: `/Library/Application Support/tope/config.json` (`{"piso":75,"tapaCerrada":false,"tope":80}`). Un archivo sin `tapaCerrada` se lee con el modo de tapa cerrada desactivado.
+- Descarga en curso: `/Library/Application Support/tope/descarga.json` (`{"objetivo":80}`). Solo existe mientras dura; `rescate` la cancela.
 - Log: `/Library/Logs/tope.log` (rota a `tope.log.1` al pasar de 1 MB). Los errores de launchd van a `/Library/Logs/tope.stderr.log`.
 
 ## Seguridad: la Mac nunca debe quedarse sin cargar
 
-- Lo primero que hace el daemon al arrancar es escribir `CHIE = 00`. También lo escribe al detenerse (SIGTERM, SIGINT, SIGHUP) y al desinstalarse.
-- Si el daemon muere de golpe (`kill -9`, un fallo), launchd lo relanza en unos 5 s, y al arrancar reconecta el adaptador.
-- Si falla una lectura o una escritura en medio del ciclo, el daemon intenta dejar `CHIE = 00` y lo registra.
-- Nunca deja el reposo del sistema desactivado fuera del modo de tapa cerrada (ver más abajo): lo restaura al arrancar, al detenerse, al salir del modo, en `rescate` y en `uninstall`.
+- Lo primero que hace el servicio al arrancar es escribir `CHIE = 00`. También lo escribe al detenerse (SIGTERM, SIGINT, SIGHUP) y al desinstalarse.
+- Si el servicio muere de golpe (`kill -9`, un fallo), launchd lo relanza en unos 5 s, y al arrancar reconecta el adaptador.
+- Si falla una lectura o una escritura en medio del ciclo, el servicio intenta dejar `CHIE = 00` y lo registra.
+- Nunca deja el reposo del sistema desactivado fuera del modo de tapa cerrada (ver más abajo): lo restaura al arrancar, al detenerse, al salir del modo, en `rescate` y en `desinstalar`.
 - Ante cualquier duda: `sudo tope rescate`.
-- La banda del firmware se quita al detener el daemon, en `rescate` y en `uninstall`, así que sin `tope` la Mac carga hasta 100% como siempre. Si el daemon muere de golpe, la banda sigue activa hasta que launchd lo relanza: la Mac sigue cargando hasta el tope, no más.
+- La banda del firmware se quita al detener el servicio, en `rescate` y en `desinstalar`, así que sin `tope` la Mac carga hasta 100% como siempre. Si el servicio muere de golpe, la banda sigue activa hasta que launchd lo relanza: la Mac sigue cargando hasta el tope, no más.
 - Si `CHIE` sobrevive a un reinicio: por medir (Tarea 8 del plan).
 
 ## Calibración
@@ -128,9 +131,9 @@ Archivos:
 3. **Espera:** se queda conectada una hora en 100%.
 4. **Fin:** vuelve sola al ciclo normal. Como está en 100%, corta, baja hasta el piso y desde ahí se mantiene entre piso y tope.
 
-Con uso normal, la descarga de 80% a 15% tarda unas 4 a 6 horas, y el ciclo completo, varias horas más. `tope status` muestra la fase en curso, y `sudo tope calibrar cancelar` la detiene.
+Con uso normal, la descarga de 80% a 15% tarda unas 4 a 6 horas, y el ciclo completo, varias horas más. `tope estado` muestra la fase en curso, y `sudo tope calibrar cancelar` la detiene.
 
-Mientras dura, la Mac no se duerme por inactividad: el daemon mantiene una aserción llamada `tope: calibracion` (visible con `pmset -g assertions`). **Cerrar la tapa sí la duerme**, y la calibración se pausa hasta que despierte. Si el daemon o la Mac se reinician, la calibración sigue desde la fase en que estaba. En cualquier modo, con 10% o menos el adaptador se reconecta siempre.
+Mientras dura, la Mac no se duerme por inactividad: el servicio mantiene una aserción llamada `tope: calibracion` (visible con `pmset -g assertions`). **Cerrar la tapa sí la duerme**, y la calibración se pausa hasta que despierte. Si el servicio o la Mac se reinician, la calibración sigue desde la fase en que estaba. En cualquier modo, con 10% o menos el adaptador se reconecta siempre.
 
 ## Mientras la Mac duerme
 
@@ -173,14 +176,14 @@ Con las dos condiciones:
 
 **Costo:** mientras corta con monitor y cargador, la Mac no se duerme por inactividad (la pantalla sí se apaga).
 
-En cuanto deja de cumplirse alguna condición (se desconecta el monitor o se desenchufa el cargador), restaura el reposo de inmediato (`tapa: reposo restaurado`). Con la tapa cerrada, macOS no la duerme en ese momento: si se desconecta el monitor, se duerme enseguida; si solo se desenchufa el cargador, sigue despierta en el monitor, con batería, hasta que se desconecta el monitor o se duerme por inactividad, como cualquier Mac en uso de escritorio. Como con el adaptador cortado enchufar o desenchufar el cargador no genera aviso, mientras el modo está activado y el adaptador cortado el daemon revisa cada 2 s, además del ciclo de 60 s. Para comprobar el estado del reposo: `pmset -g | grep SleepDisabled`.
+En cuanto deja de cumplirse alguna condición (se desconecta el monitor o se desenchufa el cargador), restaura el reposo de inmediato (`tapa: reposo restaurado`). Con la tapa cerrada, macOS no la duerme en ese momento: si se desconecta el monitor, se duerme enseguida; si solo se desenchufa el cargador, sigue despierta en el monitor, con batería, hasta que se desconecta el monitor o se duerme por inactividad, como cualquier Mac en uso de escritorio. Como con el adaptador cortado enchufar o desenchufar el cargador no genera aviso, mientras el modo está activado y el adaptador cortado el servicio revisa cada 2 s, además del ciclo de 60 s. Para comprobar el estado del reposo: `pmset -g | grep SleepDisabled`.
 
 Durante una calibración el modo no desactiva el reposo: cerrar la tapa duerme la Mac y pausa la calibración.
 
 ## Desinstalar
 
 ```bash
-sudo tope uninstall
+sudo tope desinstalar
 ```
 
 Para borrar también la configuración y los logs:
